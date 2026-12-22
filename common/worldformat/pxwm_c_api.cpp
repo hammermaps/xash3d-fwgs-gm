@@ -136,6 +136,37 @@ int pxwm_world_trace(const pxwm_world_t *world, const double start[3], const dou
 	return 1;
 }
 
+uint32_t pxwm_world_collision_shape_count(const pxwm_world_t *world)
+{
+	if (!world)
+		return 0;
+	return uint32_t(world->runtime.world().collision_shapes.size());
+}
+
+int pxwm_world_collision_shape_info(const pxwm_world_t *world, uint32_t index, pxwm_collision_shape_t *out)
+{
+	if (!world || !out)
+		return 0;
+	const pxwm::World &w = world->runtime.world();
+	if (index >= w.collision_shapes.size())
+		return 0;
+	const pxwm::CollisionShape &shape = w.collision_shapes[index];
+	pxwm_collision_shape_t info{};
+	info.kind = shape.kind;
+	info.content_flags = shape.content_flags;
+	info.material_id = shape.material_id;
+	info.owner_id = shape.owner_id;
+	info.cell_id = shape.cell_id;
+	info.vertex_count = uint32_t(shape.vertices.size() / 3u);
+	info.index_count = uint32_t(shape.indices.size());
+	info.plane_count = uint32_t(shape.planes.size() / 4u);
+	info.vertices = shape.vertices.empty() ? nullptr : shape.vertices.data();
+	info.indices = shape.indices.empty() ? nullptr : shape.indices.data();
+	info.planes = shape.planes.empty() ? nullptr : shape.planes.data();
+	*out = info;
+	return 1;
+}
+
 uint32_t pxwm_world_entity_count(const pxwm_world_t *world)
 {
 	if (!world)

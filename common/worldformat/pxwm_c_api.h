@@ -52,6 +52,24 @@ int pxwm_world_info(const pxwm_world_t *world, pxwm_world_info_t *out);
 int pxwm_world_trace(const pxwm_world_t *world, const double start[3], const double end[3],
 	pxwm_trace_result_t *out, char *error, size_t error_size);
 
+typedef struct pxwm_collision_shape_s
+{
+	uint32_t kind;
+	uint32_t content_flags;
+	uint32_t material_id;
+	uint64_t owner_id;
+	uint64_t cell_id;
+	uint32_t vertex_count; // number of vertices; vertices has vertex_count*3 floats
+	uint32_t index_count;
+	uint32_t plane_count;  // planes has plane_count*4 floats
+	const float *vertices; // valid until pxwm_world_free()
+	const uint32_t *indices;
+	const float *planes;
+} pxwm_collision_shape_t;
+
+uint32_t pxwm_world_collision_shape_count(const pxwm_world_t *world);
+int pxwm_world_collision_shape_info(const pxwm_world_t *world, uint32_t index, pxwm_collision_shape_t *out);
+
 uint32_t pxwm_world_entity_count(const pxwm_world_t *world);
 int pxwm_world_entity_info(const pxwm_world_t *world, uint32_t index, const char **classname,
 	double origin[3], float angles[3], uint64_t *cell_id, uint64_t *id);
