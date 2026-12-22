@@ -362,10 +362,16 @@ namespace pxwm
 				}
 			}
 			mesh.submeshes.push_back(sub);
-			if (mesh.indices.size() / 3 > std::numeric_limits<uint32_t>::max() - m_stats.render_triangles)
-				return SetError(error, "runtime: patch triangle count overflow");
-			m_stats.render_triangles += uint32_t(mesh.indices.size() / 3);
 			m_patch_meshes.push_back(std::move(mesh));
+		}
+		if (m_world.meshes.empty())
+		{
+			for (const Mesh &mesh : m_patch_meshes)
+			{
+				if (mesh.indices.size() / 3 > std::numeric_limits<uint32_t>::max() - m_stats.render_triangles)
+					return SetError(error, "runtime: patch triangle count overflow");
+				m_stats.render_triangles += uint32_t(mesh.indices.size() / 3);
+			}
 		}
 		error.clear();
 		return true;
