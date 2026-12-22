@@ -233,6 +233,26 @@ namespace pxwm
 		float sh[9][3] = {}; // real orthonormal SH9 incoming radiance, RGB
 	};
 
+	struct LightmapPage
+	{
+		uint64_t cell_id = kGlobalCellId;
+		uint32_t local_index = 0; // page index within its LMAP cell chunk
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t format = 0; // 0 = RGB8 LDR page
+		std::vector<uint8_t> data; // width * height * 3 bytes for RGB8
+	};
+
+	struct LightmapBinding
+	{
+		uint64_t cell_id = kGlobalCellId;
+		uint32_t material_id = 0;
+		uint64_t owner_id = 0;
+		uint32_t page_index = 0;
+		float uv_min[2] = { 0, 0 };
+		float uv_max[2] = { 1, 1 };
+	};
+
 	struct Asset
 	{
 		std::string path;
@@ -273,6 +293,8 @@ namespace pxwm
 		std::vector<Light> lights;
 		std::vector<Asset> assets; // optional ASET asset manifest
 		std::vector<LightProbe> light_probes; // optional LPRB SH9 probes
+		std::vector<LightmapPage> lightmap_pages; // optional LMAP LDR pages
+		std::vector<LightmapBinding> lightmap_bindings; // optional LMAP submesh bindings
 		std::vector<CellVisibility> visibility; // optional VISI chunk per-cell lists
 		std::vector<RawChunk> unknown_chunks; // unknown optional chunks preserved by tools
 		std::vector<ChunkRecord> source_chunks; // metadata of parsed file, not serialized directly

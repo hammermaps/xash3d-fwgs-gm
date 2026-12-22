@@ -15,6 +15,7 @@
 #include <map>
 #include <sstream>
 #include <unordered_map>
+#include <set>
 
 namespace pxwm
 {
@@ -658,6 +659,53 @@ namespace pxwm
 			return true;
 		}
 
+		bool ParseLightmapsChunk(const std::vector<uint8_t> &payload, uint64_t cell_id,
+			std::vector<LightmapPage> &pages, std::vector<LightmapBinding> &bindings, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t page_count = 0;
+			if (!r.U32(page_count) || page_count > 256)
+				return SetError(error, "invalid/truncated LMAP page count");
+			for (uint32_t i = 0; i < page_count; ++i)
+			{
+				LightmapPage page;
+				page.cell_id = cell_id;
+				page.local_index = i;
+				uint32_t data_size = 0;
+				if (!r.U32(page.width) || !r.U32(page.height) || !r.U32(page.format) || !r.U32(data_size))
+					return SetError(error, "truncated LMAP page header");
+				if (page.width == 0 || page.height == 0 || page.width > 4096 || page.height > 4096)
+					return SetError(error, "invalid LMAP page dimensions");
+				if (page.format != 0)
+					return SetError(error, "unsupported LMAP page format");
+				const uint64_t expected_size = uint64_t(page.width) * uint64_t(page.height) * 3u;
+				if (expected_size > 64u * 1024u * 1024u || uint64_t(data_size) != expected_size)
+					return SetError(error, "invalid LMAP page data size");
+				if (r.Remaining() < data_size)
+					return SetError(error, "truncated LMAP page data");
+				page.data.resize(data_size);
+				if (!r.Bytes(page.data.data(), data_size))
+					return SetError(error, "truncated LMAP page payload");
+				pages.push_back(std::move(page));
+			}
+			uint32_t binding_count = 0;
+			if (!r.U32(binding_count) || binding_count > 1024)
+				return SetError(error, "invalid/truncated LMAP binding count");
+			for (uint32_t i = 0; i < binding_count; ++i)
+			{
+				LightmapBinding b;
+				b.cell_id = cell_id;
+				if (!r.U32(b.material_id) || !r.U64(b.owner_id) || !r.U32(b.page_index)
+					|| !r.F32(b.uv_min[0]) || !r.F32(b.uv_min[1])
+					|| !r.F32(b.uv_max[0]) || !r.F32(b.uv_max[1]))
+					return SetError(error, "truncated LMAP binding");
+				bindings.push_back(b);
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in LMAP chunk");
+			return true;
+		}
+
 		bool FindCell(const std::vector<Cell> &cells, uint64_t id, const Cell **out)
 		{
 			if (id == kGlobalCellId)
@@ -1077,6 +1125,43 @@ namespace pxwm
 					if (!IsFinite(probe.sh[band][channel]))
 						return SetError(error, "non-finite light probe SH coefficient");
 		}
+		for (const LightmapPage &page : world.lightmap_pages)
+		{
+			if (page.width == 0 || page.height == 0 || page.width > 4096 || page.height > 4096)
+				return SetError(error, "invalid lightmap page dimensions");
+			if (page.format != 0)
+				return SetError(error, "unsupported lightmap page format");
+			if (page.data.size() != size_t(page.width) * size_t(page.height) * 3u)
+				return SetError(error, "invalid lightmap page data size");
+		}
+		for (const LightmapBinding &b : world.lightmap_bindings)
+		{
+			const Cell *cell = nullptr;
+			if (!FindCell(world.cells, b.cell_id, &cell))
+				return SetError(error, "lightmap binding references unknown cell");
+			if (b.material_id != 0 && material_map.find(b.material_id) == material_map.end())
+				return SetError(error, "lightmap binding references unknown material");
+			if (b.owner_id != 0 && entity_map.find(b.owner_id) == entity_map.end())
+				return SetError(error, "lightmap binding owner entity does not exist");
+			bool page_found = false;
+			for (const LightmapPage &page : world.lightmap_pages)
+			{
+				if (page.cell_id == b.cell_id && page.local_index == b.page_index)
+				{
+					page_found = true;
+					break;
+				}
+			}
+			if (!page_found)
+				return SetError(error, "lightmap binding page index out of range");
+			for (int a = 0; a < 2; ++a)
+			{
+				if (!IsFinite(b.uv_min[a]) || !IsFinite(b.uv_max[a]))
+					return SetError(error, "non-finite lightmap binding UV bounds");
+				if (b.uv_max[a] < b.uv_min[a])
+					return SetError(error, "invalid lightmap binding UV bounds");
+			}
+		}
 		std::unordered_map<std::string, bool> asset_paths;
 		for (const Asset &a : world.assets)
 		{
@@ -1399,8 +1484,8 @@ namespace pxwm
 					return false;
 				break;
 			case kChunkLightmaps:
-				if (c.info.required())
-					return SetError(error, "required optional-chunk type is not implemented in this prototype: " + ChunkTypeString(c.info.type));
+				if (!ParseLightmapsChunk(c.payload, c.info.cell_id, parsed.lightmap_pages, parsed.lightmap_bindings, error))
+					return false;
 				break;
 			case kChunkLightProbes:
 				if (!ParseLightProbesChunk(c.payload, c.info.cell_id, parsed.light_probes, error))
@@ -1622,6 +1707,48 @@ namespace pxwm
 			std::vector<uint8_t> payload;
 			WriteLightsPayload(kv.second, payload);
 			addChunk(kChunkWorldLights, 0, 1, 0, kv.first, std::move(payload));
+		}
+		std::map<uint64_t, std::vector<const LightmapBinding *>> bindings_by_cell;
+		for (const LightmapBinding &b : world.lightmap_bindings) bindings_by_cell[b.cell_id].push_back(&b);
+		std::set<uint64_t> lmap_cells;
+		for (const auto &kv : bindings_by_cell) lmap_cells.insert(kv.first);
+		for (const LightmapPage &page : world.lightmap_pages) lmap_cells.insert(page.cell_id);
+		if (!lmap_cells.empty())
+		{
+			for (uint64_t cell_id : lmap_cells)
+			{
+				std::vector<const LightmapPage *> cell_pages;
+				for (const LightmapPage &page : world.lightmap_pages)
+					if (page.cell_id == cell_id) cell_pages.push_back(&page);
+				std::sort(cell_pages.begin(), cell_pages.end(), [](const LightmapPage *a, const LightmapPage *b) {
+					return a->local_index < b->local_index;
+				});
+				ByteWriter w;
+				w.U32(uint32_t(cell_pages.size()));
+				for (const LightmapPage *page : cell_pages)
+				{
+					w.U32(page->width);
+					w.U32(page->height);
+					w.U32(page->format);
+					w.U32(uint32_t(page->data.size()));
+					w.Bytes(page->data.data(), page->data.size());
+				}
+				auto bit = bindings_by_cell.find(cell_id);
+				const std::vector<const LightmapBinding *> &cell_bindings = bit != bindings_by_cell.end() ? bit->second : std::vector<const LightmapBinding *>();
+				w.U32(uint32_t(cell_bindings.size()));
+				for (const LightmapBinding *b : cell_bindings)
+				{
+					w.U32(b->material_id);
+					w.U64(b->owner_id);
+					w.U32(b->page_index);
+					w.F32(b->uv_min[0]);
+					w.F32(b->uv_min[1]);
+					w.F32(b->uv_max[0]);
+					w.F32(b->uv_max[1]);
+				}
+				features_optional |= kFeatureLightmapLdr;
+				addChunk(kChunkLightmaps, 0, 1, 0, cell_id, std::move(w.data));
+			}
 		}
 		std::map<uint64_t, std::vector<const LightProbe *>> probes_by_cell;
 		for (const LightProbe &p : world.light_probes) probes_by_cell[p.cell_id].push_back(&p);
@@ -1849,6 +1976,14 @@ namespace pxwm
 				s << "  probe cell=" << (p.cell_id == kGlobalCellId ? std::string("global") : std::to_string(p.cell_id))
 					<< " pos=(" << p.position[0] << "," << p.position[1] << "," << p.position[2] << ") sh0=("
 					<< p.sh[0][0] << "," << p.sh[0][1] << "," << p.sh[0][2] << ")\n";
+		}
+		if (!world.lightmap_bindings.empty() || !world.lightmap_pages.empty())
+		{
+			s << "lightmap_pages=" << world.lightmap_pages.size() << " lightmap_bindings=" << world.lightmap_bindings.size() << "\n";
+			for (const LightmapBinding &b : world.lightmap_bindings)
+				s << "  lightmap cell=" << (b.cell_id == kGlobalCellId ? std::string("global") : std::to_string(b.cell_id))
+					<< " material=" << b.material_id << " page=" << b.page_index
+					<< " uv=(" << b.uv_min[0] << "," << b.uv_min[1] << ")-(" << b.uv_max[0] << "," << b.uv_max[1] << ")\n";
 		}
 		if (!world.visibility.empty())
 		{

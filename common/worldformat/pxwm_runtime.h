@@ -96,6 +96,7 @@ namespace pxwm
 		std::vector<Mesh> m_patch_meshes;
 		std::unordered_map<uint64_t, std::vector<uint64_t>> m_visibility;
 		std::unordered_map<uint64_t, std::vector<const LightProbe *>> m_probes;
+		std::unordered_map<uint64_t, std::vector<const LightmapBinding *>> m_lightmaps;
 		RuntimeStats m_stats;
 	};
 

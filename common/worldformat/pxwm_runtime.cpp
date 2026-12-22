@@ -5,6 +5,7 @@
  */
 #include "pxwm_runtime.h"
 #include "spherical_harmonics.h"
+#include <map>
 
 #include <algorithm>
 #include <cmath>
@@ -157,6 +158,46 @@ namespace pxwm
 				}
 				AddLight(ent.origin, color, intensity, radius, lights);
 			}
+		}
+
+		bool SampleLightmap(const World &world,
+			const std::unordered_map<uint64_t, std::vector<const LightmapBinding *>> &bindings_by_cell,
+			uint64_t cell_id, uint32_t material_id, uint64_t owner_id, float u, float v, double out_rgb[3])
+		{
+			auto it = bindings_by_cell.find(cell_id);
+			if (it == bindings_by_cell.end()) return false;
+			for (const LightmapBinding *binding : it->second)
+			{
+				if (!binding) continue;
+				if (binding->material_id != 0 && binding->material_id != material_id) continue;
+				if (binding->owner_id != 0 && binding->owner_id != owner_id) continue;
+				const LightmapPage *found_page = nullptr;
+				for (const LightmapPage &candidate : world.lightmap_pages)
+				{
+					if (candidate.cell_id == cell_id && candidate.local_index == binding->page_index)
+					{
+						found_page = &candidate;
+						break;
+					}
+				}
+				if (!found_page) continue;
+				const LightmapPage &page = *found_page;
+				if (page.width == 0 || page.height == 0 || page.format != 0) continue;
+				if (page.data.size() != size_t(page.width) * size_t(page.height) * 3u) continue;
+				const float du = binding->uv_max[0] - binding->uv_min[0];
+				const float dv = binding->uv_max[1] - binding->uv_min[1];
+				float nu = du > 1e-20f ? (u - binding->uv_min[0]) / du : 0.0f;
+				float nv = dv > 1e-20f ? (v - binding->uv_min[1]) / dv : 0.0f;
+				nu = std::max(0.0f, std::min(1.0f, nu));
+				nv = std::max(0.0f, std::min(1.0f, nv));
+				uint32_t x = std::min(page.width - 1, uint32_t(nu * float(page.width)));
+				uint32_t y = std::min(page.height - 1, uint32_t(nv * float(page.height)));
+				const size_t offset = (size_t(y) * size_t(page.width) + size_t(x)) * 3u;
+				for (int a = 0; a < 3; ++a)
+					out_rgb[a] = double(page.data[offset + size_t(a)]) / 255.0;
+				return true;
+			}
+			return false;
 		}
 
 		double Shade(const double world_pos[3], const double normal[3], const double base_rgb[3],
@@ -355,6 +396,9 @@ namespace pxwm
 		m_probes.clear();
 		for (const LightProbe &p : m_world.light_probes)
 			m_probes[p.cell_id].push_back(&p);
+		m_lightmaps.clear();
+		for (const LightmapBinding &b : m_world.lightmap_bindings)
+			m_lightmaps[b.cell_id].push_back(&b);
 		// Tessellate Bezier patch sources once into cell-local render meshes.
 		// The compiler may still emit a GEOM approximation for collision or
 		// legacy renderers; the reference renderer owns source tessellation.
@@ -630,6 +674,14 @@ namespace pxwm
 					};
 					double shaded[3];
 					Shade(centroid, normal, base_rgb, lights, mesh_probes, shaded);
+					const float mu = (va.uv[0] + vb.uv[0] + vc.uv[0]) / 3.0f;
+					const float mv = (va.uv[1] + vb.uv[1] + vc.uv[1]) / 3.0f;
+					double lm_rgb[3];
+					if (SampleLightmap(m_world, m_lightmaps, mesh.cell_id, sm.material_id, mesh.owner_id, mu, mv, lm_rgb))
+					{
+						for (int a = 0; a < 3; ++a)
+							shaded[a] = shaded[a] * 0.35 + base_rgb[a] * lm_rgb[a] * 0.65;
+					}
 
 					ClipPoint cam_pts[3];
 					for (int k = 0; k < 3; ++k)
