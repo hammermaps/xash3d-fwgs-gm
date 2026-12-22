@@ -316,6 +316,57 @@ namespace pxwm
 				return SetError(error, "runtime: collision triangle count overflow");
 			m_stats.collision_triangles += uint32_t(shape.indices.size() / 3);
 		}
+		// Tessellate Bezier patch sources once into cell-local render meshes.
+		// The compiler may still emit a GEOM approximation for collision or
+		// legacy renderers; the reference renderer owns source tessellation.
+		m_patch_meshes.clear();
+		for (const Patch &patch : m_world.patches)
+		{
+			std::vector<Vertex> world_vertices;
+			std::vector<uint32_t> indices;
+			std::string patch_error;
+			if (!TessellateBezierPatch(patch, world_vertices, indices, patch_error))
+				return SetError(error, "runtime: patch tessellation failed: " + patch_error);
+			const Cell *cell = nullptr;
+			if (!FindCell(patch.cell_id, &cell))
+				return SetError(error, "runtime: patch references unknown cell");
+			const double origin[3] = { cell ? double(cell->origin[0]) : 0.0,
+				cell ? double(cell->origin[1]) : 0.0, cell ? double(cell->origin[2]) : 0.0 };
+			Mesh mesh;
+			mesh.cell_id = patch.cell_id;
+			mesh.owner_id = patch.owner_id;
+			mesh.vertices.reserve(world_vertices.size());
+			for (const Vertex &src : world_vertices)
+			{
+				Vertex v = src;
+				for (int a = 0; a < 3; ++a)
+					v.position[a] = float(double(src.position[a]) - origin[a]);
+				mesh.vertices.push_back(v);
+			}
+			mesh.indices = std::move(indices);
+			Submesh sub;
+			sub.material_id = patch.material_id;
+			sub.first_index = 0;
+			sub.index_count = uint32_t(mesh.indices.size());
+			for (int a = 0; a < 3; ++a)
+			{
+				sub.bounds_min[a] = 1e30f;
+				sub.bounds_max[a] = -1e30f;
+			}
+			for (const Vertex &v : mesh.vertices)
+			{
+				for (int a = 0; a < 3; ++a)
+				{
+					sub.bounds_min[a] = std::min(sub.bounds_min[a], v.position[a]);
+					sub.bounds_max[a] = std::max(sub.bounds_max[a], v.position[a]);
+				}
+			}
+			mesh.submeshes.push_back(sub);
+			if (mesh.indices.size() / 3 > std::numeric_limits<uint32_t>::max() - m_stats.render_triangles)
+				return SetError(error, "runtime: patch triangle count overflow");
+			m_stats.render_triangles += uint32_t(mesh.indices.size() / 3);
+			m_patch_meshes.push_back(std::move(mesh));
+		}
 		error.clear();
 		return true;
 	}
@@ -453,8 +504,15 @@ namespace pxwm
 		// Track which cells contribute visible triangles.
 		std::vector<bool> cell_touched(m_world.cells.size(), false);
 
+		std::vector<const Mesh *> render_meshes;
+		render_meshes.reserve(m_world.meshes.size() + m_patch_meshes.size());
 		for (const Mesh &mesh : m_world.meshes)
+			render_meshes.push_back(&mesh);
+		for (const Mesh &mesh : m_patch_meshes)
+			render_meshes.push_back(&mesh);
+		for (const Mesh *mesh_ptr : render_meshes)
 		{
+			const Mesh &mesh = *mesh_ptr;
 			const Cell *cell = nullptr;
 			if (!FindCell(mesh.cell_id, &cell))
 				continue;

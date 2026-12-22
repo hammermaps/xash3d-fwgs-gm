@@ -93,6 +93,7 @@ namespace pxwm
 		World m_world;
 		CellGrid m_grid;
 		std::unordered_map<uint64_t, size_t> m_cell_index;
+		std::vector<Mesh> m_patch_meshes;
 		RuntimeStats m_stats;
 	};
 
