@@ -628,6 +628,36 @@ namespace pxwm
 			return true;
 		}
 
+		bool ParseLightProbesChunk(const std::vector<uint8_t> &payload, uint64_t cell_id,
+			std::vector<LightProbe> &probes, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || count > 65536 || count > r.Remaining() / 120)
+				return SetError(error, "invalid/truncated LPRB chunk count");
+			probes.reserve(probes.size() + count);
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				LightProbe p;
+				p.cell_id = cell_id;
+				for (int a = 0; a < 3; ++a)
+					if (!r.F32(p.position[a])) return SetError(error, "truncated LPRB position");
+				if (!IsFinite3f(p.position))
+					return SetError(error, "non-finite LPRB probe position");
+				for (int band = 0; band < 9; ++band)
+					for (int channel = 0; channel < 3; ++channel)
+					{
+						if (!r.F32(p.sh[band][channel])) return SetError(error, "truncated LPRB SH coefficient");
+						if (!IsFinite(p.sh[band][channel]))
+							return SetError(error, "non-finite LPRB SH coefficient");
+					}
+				probes.push_back(p);
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in LPRB chunk");
+			return true;
+		}
+
 		bool FindCell(const std::vector<Cell> &cells, uint64_t id, const Cell **out)
 		{
 			if (id == kGlobalCellId)
@@ -1033,6 +1063,20 @@ namespace pxwm
 				|| light.intensity < 0 || light.radius < 0)
 				return SetError(error, "invalid light values");
 		}
+		for (const LightProbe &probe : world.light_probes)
+		{
+			const Cell *cell = nullptr;
+			if (!FindCell(world.cells, probe.cell_id, &cell))
+				return SetError(error, "light probe references unknown cell");
+			if (!IsFinite3f(probe.position))
+				return SetError(error, "non-finite light probe position");
+			if (cell && !WithinCellBounds(*cell, probe.position, kBoundsEpsilon))
+				return SetError(error, "light probe position outside cell bounds");
+			for (int band = 0; band < 9; ++band)
+				for (int channel = 0; channel < 3; ++channel)
+					if (!IsFinite(probe.sh[band][channel]))
+						return SetError(error, "non-finite light probe SH coefficient");
+		}
 		std::unordered_map<std::string, bool> asset_paths;
 		for (const Asset &a : world.assets)
 		{
@@ -1355,9 +1399,12 @@ namespace pxwm
 					return false;
 				break;
 			case kChunkLightmaps:
-			case kChunkLightProbes:
 				if (c.info.required())
 					return SetError(error, "required optional-chunk type is not implemented in this prototype: " + ChunkTypeString(c.info.type));
+				break;
+			case kChunkLightProbes:
+				if (!ParseLightProbesChunk(c.payload, c.info.cell_id, parsed.light_probes, error))
+					return false;
 				break;
 			case kChunkAssets:
 				if (!ParseAssetsChunk(c.payload, parsed.assets, parsed.strings, error))
@@ -1576,6 +1623,21 @@ namespace pxwm
 			WriteLightsPayload(kv.second, payload);
 			addChunk(kChunkWorldLights, 0, 1, 0, kv.first, std::move(payload));
 		}
+		std::map<uint64_t, std::vector<const LightProbe *>> probes_by_cell;
+		for (const LightProbe &p : world.light_probes) probes_by_cell[p.cell_id].push_back(&p);
+		for (const auto &kv : probes_by_cell)
+		{
+			ByteWriter w;
+			w.U32(uint32_t(kv.second.size()));
+			for (const LightProbe *p : kv.second)
+			{
+				for (int a = 0; a < 3; ++a) w.F32(p->position[a]);
+				for (int band = 0; band < 9; ++band)
+					for (int channel = 0; channel < 3; ++channel) w.F32(p->sh[band][channel]);
+			}
+			features_optional |= kFeatureLightProbes;
+			addChunk(kChunkLightProbes, 0, 1, 0, kv.first, std::move(w.data));
+		}
 		if (!world.visibility.empty())
 		{
 			ByteWriter w;
@@ -1780,6 +1842,14 @@ namespace pxwm
 		for (const Light &l : world.lights)
 			s << "  light " << l.id << " type=" << l.type << " origin=(" << l.origin[0] << "," << l.origin[1] << "," << l.origin[2]
 				<< ") color=(" << l.color[0] << "," << l.color[1] << "," << l.color[2] << ") intensity=" << l.intensity << " radius=" << l.radius << "\n";
+		if (!world.light_probes.empty())
+		{
+			s << "light_probes=" << world.light_probes.size() << "\n";
+			for (const LightProbe &p : world.light_probes)
+				s << "  probe cell=" << (p.cell_id == kGlobalCellId ? std::string("global") : std::to_string(p.cell_id))
+					<< " pos=(" << p.position[0] << "," << p.position[1] << "," << p.position[2] << ") sh0=("
+					<< p.sh[0][0] << "," << p.sh[0][1] << "," << p.sh[0][2] << ")\n";
+		}
 		if (!world.visibility.empty())
 		{
 			s << "visibility_cells=" << world.visibility.size() << "\n";

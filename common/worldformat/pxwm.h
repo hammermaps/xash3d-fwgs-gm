@@ -226,6 +226,13 @@ namespace pxwm
 		uint64_t cell_id = kGlobalCellId;
 	};
 
+	struct LightProbe
+	{
+		uint64_t cell_id = kGlobalCellId;
+		float position[3] = { 0, 0, 0 }; // cell-local, or world when cell_id is global
+		float sh[9][3] = {}; // real orthonormal SH9 incoming radiance, RGB
+	};
+
 	struct Asset
 	{
 		std::string path;
@@ -265,6 +272,7 @@ namespace pxwm
 		std::vector<Patch> patches;
 		std::vector<Light> lights;
 		std::vector<Asset> assets; // optional ASET asset manifest
+		std::vector<LightProbe> light_probes; // optional LPRB SH9 probes
 		std::vector<CellVisibility> visibility; // optional VISI chunk per-cell lists
 		std::vector<RawChunk> unknown_chunks; // unknown optional chunks preserved by tools
 		std::vector<ChunkRecord> source_chunks; // metadata of parsed file, not serialized directly

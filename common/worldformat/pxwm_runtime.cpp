@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "pxwm_runtime.h"
+#include "spherical_harmonics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -159,7 +160,8 @@ namespace pxwm
 		}
 
 		double Shade(const double world_pos[3], const double normal[3], const double base_rgb[3],
-			const std::vector<RuntimeLight> &lights, double out_rgb[3])
+			const std::vector<RuntimeLight> &lights, const std::vector<const LightProbe *> *probes,
+			double out_rgb[3])
 		{
 			double rgb[3] = { base_rgb[0] * 0.28, base_rgb[1] * 0.28, base_rgb[2] * 0.28 };
 			// Fixed fill light so surfaces hidden from point lights remain readable.
@@ -184,6 +186,22 @@ namespace pxwm
 				const double factor = atten * (0.15 + 0.85 * ndotl);
 				for (int a = 0; a < 3; ++a)
 					rgb[a] += base_rgb[a] * light.color[a] * factor;
+			}
+			if (probes)
+			{
+				float n[3] = { float(normal[0]), float(normal[1]), float(normal[2]) };
+				for (const LightProbe *probe : *probes)
+				{
+					if (!probe) continue;
+					SphericalHarmonics::RGB sh;
+					for (int band = 0; band < 9; ++band)
+						for (int channel = 0; channel < 3; ++channel)
+							sh.c[band][channel] = probe->sh[band][channel];
+					float irr[3] = {};
+					sh.Irradiance(n, irr);
+					for (int a = 0; a < 3; ++a)
+						rgb[a] += base_rgb[a] * double(irr[a]) * 0.35;
+				}
 			}
 			double max_c = 0.0;
 			for (int a = 0; a < 3; ++a) max_c = std::max(max_c, rgb[a]);
@@ -334,6 +352,9 @@ namespace pxwm
 		m_visibility.clear();
 		for (const CellVisibility &cv : m_world.visibility)
 			m_visibility.emplace(cv.cell_id, cv.visible_cells);
+		m_probes.clear();
+		for (const LightProbe &p : m_world.light_probes)
+			m_probes[p.cell_id].push_back(&p);
 		// Tessellate Bezier patch sources once into cell-local render meshes.
 		// The compiler may still emit a GEOM approximation for collision or
 		// legacy renderers; the reference renderer owns source tessellation.
@@ -566,6 +587,10 @@ namespace pxwm
 			if (!FindCell(mesh.cell_id, &cell))
 				continue;
 			const double origin[3] = { cell ? double(cell->origin[0]) : 0.0, cell ? double(cell->origin[1]) : 0.0, cell ? double(cell->origin[2]) : 0.0 };
+			const std::vector<const LightProbe *> *mesh_probes = nullptr;
+			auto probe_it = m_probes.find(mesh.cell_id);
+			if (probe_it != m_probes.end())
+				mesh_probes = &probe_it->second;
 			for (size_t s = 0; s < mesh.submeshes.size(); ++s)
 			{
 				const Submesh &sm = mesh.submeshes[s];
@@ -604,7 +629,7 @@ namespace pxwm
 						(wp[0][2] + wp[1][2] + wp[2][2]) / 3.0
 					};
 					double shaded[3];
-					Shade(centroid, normal, base_rgb, lights, shaded);
+					Shade(centroid, normal, base_rgb, lights, mesh_probes, shaded);
 
 					ClipPoint cam_pts[3];
 					for (int k = 0; k < 3; ++k)

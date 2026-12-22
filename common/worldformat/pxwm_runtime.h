@@ -95,6 +95,7 @@ namespace pxwm
 		std::unordered_map<uint64_t, size_t> m_cell_index;
 		std::vector<Mesh> m_patch_meshes;
 		std::unordered_map<uint64_t, std::vector<uint64_t>> m_visibility;
+		std::unordered_map<uint64_t, std::vector<const LightProbe *>> m_probes;
 		RuntimeStats m_stats;
 	};
 
