@@ -331,6 +331,9 @@ namespace pxwm
 				return SetError(error, "runtime: collision triangle count overflow");
 			m_stats.collision_triangles += uint32_t(shape.indices.size() / 3);
 		}
+		m_visibility.clear();
+		for (const CellVisibility &cv : m_world.visibility)
+			m_visibility.emplace(cv.cell_id, cv.visible_cells);
 		// Tessellate Bezier patch sources once into cell-local render meshes.
 		// The compiler may still emit a GEOM approximation for collision or
 		// legacy renderers; the reference renderer owns source tessellation.
@@ -525,6 +528,23 @@ namespace pxwm
 		// Track which cells contribute visible triangles.
 		std::vector<bool> cell_touched(m_world.cells.size(), false);
 
+		const std::vector<uint64_t> *visible_cells = nullptr;
+		if (!m_visibility.empty())
+		{
+			uint64_t camera_cell_id = 0;
+			if (m_grid.IdForIndex(cam_idx[0], cam_idx[1], cam_idx[2], camera_cell_id))
+			{
+				auto it = m_visibility.find(camera_cell_id);
+				if (it != m_visibility.end())
+					visible_cells = &it->second;
+			}
+		}
+		auto cell_visible = [&](uint64_t cell_id) -> bool
+		{
+			if (!visible_cells)
+				return true;
+			return std::find(visible_cells->begin(), visible_cells->end(), cell_id) != visible_cells->end();
+		};
 		std::vector<const Mesh *> render_meshes;
 		render_meshes.reserve(m_world.meshes.size() + m_patch_meshes.size());
 		for (const Mesh &mesh : m_world.meshes)
@@ -540,6 +560,8 @@ namespace pxwm
 		for (const Mesh *mesh_ptr : render_meshes)
 		{
 			const Mesh &mesh = *mesh_ptr;
+			if (!cell_visible(mesh.cell_id))
+				continue;
 			const Cell *cell = nullptr;
 			if (!FindCell(mesh.cell_id, &cell))
 				continue;

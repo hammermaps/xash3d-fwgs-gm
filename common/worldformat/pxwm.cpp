@@ -576,6 +576,32 @@ namespace pxwm
 			return true;
 		}
 
+		bool ParseVisibilityChunk(const std::vector<uint8_t> &payload, std::vector<CellVisibility> &visibility, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || count == 0 || count > 65536 || count > r.Remaining() / 12)
+				return SetError(error, "invalid/truncated VISI chunk count");
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				CellVisibility cv;
+				uint32_t visible_count = 0;
+				if (!r.U64(cv.cell_id) || !r.U32(visible_count))
+					return SetError(error, "truncated VISI entry");
+				if (cv.cell_id == 0 || cv.cell_id == kGlobalCellId)
+					return SetError(error, "invalid VISI cell id");
+				if (visible_count > 65536 || visible_count > r.Remaining() / 8)
+					return SetError(error, "invalid VISI visible cell count");
+				cv.visible_cells.resize(visible_count);
+				for (uint32_t n = 0; n < visible_count; ++n)
+					if (!r.U64(cv.visible_cells[n])) return SetError(error, "truncated VISI visible list");
+				visibility.push_back(std::move(cv));
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in VISI chunk");
+			return true;
+		}
+
 		bool FindCell(const std::vector<Cell> &cells, uint64_t id, const Cell **out)
 		{
 			if (id == kGlobalCellId)
@@ -981,6 +1007,22 @@ namespace pxwm
 				|| light.intensity < 0 || light.radius < 0)
 				return SetError(error, "invalid light values");
 		}
+		std::unordered_map<uint64_t, bool> visibility_seen;
+		for (const CellVisibility &cv : world.visibility)
+		{
+			if (cv.cell_id == 0 || cell_map.find(cv.cell_id) == cell_map.end())
+				return SetError(error, "visibility entry references unknown cell");
+			if (!visibility_seen.emplace(cv.cell_id, true).second)
+				return SetError(error, "duplicate visibility entry for cell");
+			std::unordered_map<uint64_t, bool> visible_seen;
+			for (uint64_t id : cv.visible_cells)
+			{
+				if (id == 0 || id == kGlobalCellId || cell_map.find(id) == cell_map.end())
+					return SetError(error, "visibility references unknown cell");
+				if (!visible_seen.emplace(id, true).second)
+					return SetError(error, "duplicate cell in visibility list");
+			}
+		}
 		for (const RawChunk &raw : world.unknown_chunks)
 		{
 			if (raw.info.type == 0)
@@ -1280,10 +1322,13 @@ namespace pxwm
 				break;
 			case kChunkLightmaps:
 			case kChunkLightProbes:
-			case kChunkVisibility:
 			case kChunkAssets:
 				if (c.info.required())
 					return SetError(error, "required optional-chunk type is not implemented in this prototype: " + ChunkTypeString(c.info.type));
+				break;
+			case kChunkVisibility:
+				if (!ParseVisibilityChunk(c.payload, parsed.visibility, error))
+					return false;
 				break;
 			default:
 				break;
@@ -1480,6 +1525,19 @@ namespace pxwm
 			WriteLightsPayload(kv.second, payload);
 			addChunk(kChunkWorldLights, 0, 1, 0, kv.first, std::move(payload));
 		}
+		if (!world.visibility.empty())
+		{
+			ByteWriter w;
+			w.U32(uint32_t(world.visibility.size()));
+			for (const CellVisibility &cv : world.visibility)
+			{
+				w.U64(cv.cell_id);
+				w.U32(uint32_t(cv.visible_cells.size()));
+				for (uint64_t id : cv.visible_cells) w.U64(id);
+			}
+			features_optional |= kFeatureVisibilityCells;
+			addChunk(kChunkVisibility, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
 		for (const RawChunk &raw : world.unknown_chunks)
 		{
 			OutChunk c;
@@ -1665,6 +1723,16 @@ namespace pxwm
 		for (const Light &l : world.lights)
 			s << "  light " << l.id << " type=" << l.type << " origin=(" << l.origin[0] << "," << l.origin[1] << "," << l.origin[2]
 				<< ") color=(" << l.color[0] << "," << l.color[1] << "," << l.color[2] << ") intensity=" << l.intensity << " radius=" << l.radius << "\n";
+		if (!world.visibility.empty())
+		{
+			s << "visibility_cells=" << world.visibility.size() << "\n";
+			for (const CellVisibility &cv : world.visibility)
+			{
+				s << "  visibility " << cv.cell_id << " count=" << cv.visible_cells.size() << ":";
+				for (uint64_t id : cv.visible_cells) s << " " << id;
+				s << "\n";
+			}
+		}
 		if (world.meshes.empty() || world.collision_shapes.empty())
 			s << "warning: mesh or collision chunk missing\n";
 		if (world.header.features_required & kFeatureCurveSource)
