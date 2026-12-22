@@ -112,6 +112,21 @@ namespace pxwm
 				const std::string cls = Upper(ent.classname);
 				if (cls.find("LIGHT") == std::string::npos)
 					continue;
+				// Compilers may mirror light entities into WLGT; do not double-light
+				// the same source position twice.
+				bool duplicate = false;
+				for (const Light &wl : world.lights)
+				{
+					if (std::fabs(wl.origin[0] - ent.origin[0]) < 1e-3
+						&& std::fabs(wl.origin[1] - ent.origin[1]) < 1e-3
+						&& std::fabs(wl.origin[2] - ent.origin[2]) < 1e-3)
+					{
+						duplicate = true;
+						break;
+					}
+				}
+				if (duplicate)
+					continue;
 				double color[3] = { 1.0, 1.0, 1.0 };
 				double intensity = 1.0;
 				double radius = 512.0;
