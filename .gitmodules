@@ -77,3 +77,7 @@
 	path = 3rdparty/openssl
 	update = none
 	url = https://github.com/openssl/openssl
+
+[submodule "masterserver"]
+	path = masterserver
+	url = https://github.com/hammermaps/XashMS-GM.git
