@@ -402,6 +402,24 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 
 	byte *buf = FS_LoadFile( tempname, &length, false );
 
+	// Optional PXWM maps use the same maps/<name>.bsp lookup path; if the BSP
+	// is absent, try the native .pxwm extension before reporting failure.
+	if(( !buf || length < sizeof( uint )) && Q_strlen( tempname ) > 4
+		&& !Q_stricmp( tempname + Q_strlen( tempname ) - 4, ".bsp" ))
+	{
+		char pxwmname[MAX_QPATH];
+		Q_strncpy( pxwmname, tempname, sizeof( pxwmname ));
+		Q_strncpy( pxwmname + Q_strlen( pxwmname ) - 4, ".pxwm", 5 );
+		byte *pxwmbuf = FS_LoadFile( pxwmname, &length, false );
+		if( pxwmbuf && length >= sizeof( uint ))
+		{
+			buf = pxwmbuf;
+			Q_strncpy( tempname, pxwmname, sizeof( tempname ));
+		}
+		else if( pxwmbuf )
+			Mem_Free( pxwmbuf );
+	}
+
 	if( !buf || length < sizeof( uint ))
 	{
 		memset( mod, 0, sizeof( model_t ));
