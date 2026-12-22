@@ -409,7 +409,7 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 	{
 		char pxwmname[MAX_QPATH];
 		Q_strncpy( pxwmname, tempname, sizeof( pxwmname ));
-		Q_strncpy( pxwmname + Q_strlen( pxwmname ) - 4, ".pxwm", 5 );
+		Q_strncpy( pxwmname + Q_strlen( pxwmname ) - 4, ".pxwm", 6 );
 		byte *pxwmbuf = FS_LoadFile( pxwmname, &length, false );
 		if( pxwmbuf && length >= sizeof( uint ))
 		{

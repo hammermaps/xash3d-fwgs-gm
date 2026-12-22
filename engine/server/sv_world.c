@@ -186,8 +186,17 @@ static hull_t *SV_HullForBsp( edict_t *ent, const vec3_t mins, const vec3_t maxs
 	// decide which clipping hull to use, based on the size
 	model = SV_ModelHandle( ent->v.modelindex );
 
-	if( !model || model->type != mod_brush )
+	if( !model || ( model->type != mod_brush && model->type != mod_pxwm ))
 		Host_Error( "Entity %i (%s) SOLID_BSP with a non bsp model %s\n", NUM_FOR_EDICT( ent ), SV_ClassName( ent ), SV_GetString( ent->v.model ));
+
+	if( model->type == mod_pxwm )
+	{
+		// PXWM collision is handled by the server/PhysX adapter; keep the
+		// engine hull path non-fatal for worldspawn and entity linking.
+		hull = SV_HullForBox( model->mins, model->maxs );
+		VectorCopy( ent->v.origin, offset );
+		return hull;
+	}
 
 	VectorSubtract( maxs, mins, size );
 

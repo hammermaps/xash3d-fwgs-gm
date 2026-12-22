@@ -14,6 +14,7 @@ GNU General Public License for more details.
 */
 
 #include "common.h"
+#include "worldformat/pxwm_meta.h"
 #include "server.h"
 #include "net_encode.h"
 #include "event_flags.h"
@@ -845,7 +846,36 @@ static char *SV_ReadEntityScript( const char *filename, int *flags )
 
 	f = FS_Open( bspfilename, "rb", false );
 	if( !f )
+	{
+		// Native PXWM map fallback for dedicated-server validation.
+		string pxwmfilename;
+		fs_offset_t pxwmlen = 0;
+		byte *pxwmbuf;
+		Q_snprintf( pxwmfilename, sizeof( pxwmfilename ), "maps/%s.pxwm", filename );
+		pxwmbuf = FS_LoadFile( pxwmfilename, &pxwmlen, false );
+		if( pxwmbuf && pxwmlen >= 4 && memcmp( pxwmbuf, "PXWM", 4 ) == 0 )
+		{
+			pxwm_meta_t meta;
+			char error[256];
+			SetBits( *flags, MAP_IS_EXIST );
+			if( !PXWM_MetaLoad( pxwmbuf, (size_t)pxwmlen, &meta, error, sizeof( error )))
+			{
+				SetBits( *flags, MAP_INVALID_VERSION );
+				Mem_Free( pxwmbuf );
+				return NULL;
+			}
+			Mem_Free( pxwmbuf );
+			{
+				size_t len = strlen( meta.entities );
+				ents = (char *)Z_Calloc( len + 1 );
+				if( ents ) memcpy( ents, meta.entities, len + 1 );
+			}
+			PXWM_MetaFree( &meta );
+			return ents;
+		}
+		if( pxwmbuf ) Mem_Free( pxwmbuf );
 		return NULL;
+	}
 
 	SetBits( *flags, MAP_IS_EXIST );
 	filelen = FS_Read( f, buf, sizeof( buf ));
