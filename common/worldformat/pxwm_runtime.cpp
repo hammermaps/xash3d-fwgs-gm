@@ -508,8 +508,14 @@ namespace pxwm
 		render_meshes.reserve(m_world.meshes.size() + m_patch_meshes.size());
 		for (const Mesh &mesh : m_world.meshes)
 			render_meshes.push_back(&mesh);
-		for (const Mesh &mesh : m_patch_meshes)
-			render_meshes.push_back(&mesh);
+		// GEOM is the canonical V1 render representation. PATC tessellation is
+		// the fallback/reference path for patch-only worlds; emitting both must
+		// not double-rasterize the same surface.
+		if (m_world.meshes.empty())
+		{
+			for (const Mesh &mesh : m_patch_meshes)
+				render_meshes.push_back(&mesh);
+		}
 		for (const Mesh *mesh_ptr : render_meshes)
 		{
 			const Mesh &mesh = *mesh_ptr;
