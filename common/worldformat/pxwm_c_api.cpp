@@ -167,6 +167,22 @@ int pxwm_world_collision_shape_info(const pxwm_world_t *world, uint32_t index, p
 	return 1;
 }
 
+int pxwm_world_cell_origin(const pxwm_world_t *world, uint64_t cell_id, double origin[3])
+{
+	if (!world || !origin)
+		return 0;
+	const pxwm::World &w = world->runtime.world();
+	for (const pxwm::Cell &cell : w.cells)
+	{
+		if (cell.id != cell_id)
+			continue;
+		for (int a = 0; a < 3; ++a)
+			origin[a] = double(cell.origin[a]);
+		return 1;
+	}
+	return 0;
+}
+
 uint32_t pxwm_world_entity_count(const pxwm_world_t *world)
 {
 	if (!world)

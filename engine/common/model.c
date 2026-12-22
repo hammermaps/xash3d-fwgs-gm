@@ -13,6 +13,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 #include "common.h"
+#include "worldformat/pxwm_meta.h"
 #include "mod_local.h"
 #include "sprite.h"
 #include "xash3d_mathlib.h"
@@ -151,7 +152,7 @@ void Mod_FreeModel( model_t *mod )
 		Mem_FreePool( &mod->mempool );
 	}
 
-	if( mod->type == mod_brush && FBitSet( mod->flags, MODEL_WORLD ) )
+	if(( mod->type == mod_brush || mod->type == mod_pxwm ) && FBitSet( mod->flags, MODEL_WORLD ) )
 	{
 		world.version = 0;
 		world.shadowdata = NULL;
@@ -292,6 +293,79 @@ model_t *Mod_FindName( const char *filename, qboolean trackCRC )
 
 /*
 ==================
+Mod_LoadPxwmModel
+
+Minimal dedicated-server metadata loader for PXWM maps. Client rendering and
+local listen-server paths remain on the BSP30 loader until the PrimeXT client
+adapter lands.
+==================
+*/
+static void Mod_LoadPxwmModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded )
+{
+	pxwm_meta_t	meta;
+	char		error[256];
+	char		poolname[MAX_VA_STRING];
+	mleaf_t		*leaf;
+	dmodel_t	*submodel;
+	size_t		entlen;
+	int		a;
+
+	if( loaded ) *loaded = false;
+
+	if( !PXWM_MetaLoad( (const unsigned char *)buffer, buffersize, &meta, error, sizeof( error )))
+	{
+		Con_Printf( S_ERROR "PXWM load failed: %s\n", error );
+		return;
+	}
+
+	Q_snprintf( poolname, sizeof( poolname ), "^2%s^7", mod->name );
+	mod->mempool = Mem_AllocPool( poolname );
+	mod->type = mod_pxwm;
+
+	for( a = 0; a < 3; ++a )
+	{
+		mod->mins[a] = (float)meta.world_min[a];
+		mod->maxs[a] = (float)meta.world_max[a];
+	}
+	mod->radius = sqrtf( ( mod->maxs[0] - mod->mins[0] ) * ( mod->maxs[0] - mod->mins[0] )
+		+ ( mod->maxs[1] - mod->mins[1] ) * ( mod->maxs[1] - mod->mins[1] )
+		+ ( mod->maxs[2] - mod->mins[2] ) * ( mod->maxs[2] - mod->mins[2] )) * 0.5f;
+
+	entlen = strlen( meta.entities ) + 1;
+	mod->entities = Mem_Malloc( mod->mempool, entlen );
+	memcpy( mod->entities, meta.entities, entlen );
+
+	// A single empty leaf keeps engine visibility/entity-link helpers valid;
+	// PXWM collision and rendering are supplied by the PrimeXT adapters.
+	leaf = Mem_Calloc( mod->mempool, sizeof( *leaf ));
+	leaf->contents = CONTENTS_EMPTY;
+	leaf->cluster = -1;
+	mod->leafs = leaf;
+	mod->numleafs = 1;
+	mod->nodes = (mnode_t *)leaf;
+
+	submodel = Mem_Calloc( mod->mempool, sizeof( *submodel ));
+	for( a = 0; a < 3; ++a )
+	{
+		submodel->mins[a] = mod->mins[a];
+		submodel->maxs[a] = mod->maxs[a];
+	}
+	submodel->headnode[0] = 0;
+	mod->submodels = submodel;
+	mod->numsubmodels = 1;
+	mod->firstmodelsurface = 0;
+	mod->nummodelsurfaces = 0;
+
+
+	Con_Reportf( "PXWM model %s: %u cells, %u entities, %u materials, cell_size=%u\n",
+		mod->name, meta.cell_count, meta.entity_count, meta.material_count, meta.cell_size );
+	if( world.loading ) Mod_SetWorldModel( mod );
+	PXWM_MetaFree( &meta );
+	if( loaded ) *loaded = true;
+}
+
+/*
+==================
 Mod_LoadModel
 
 Loads a model into the cache
@@ -364,25 +438,29 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 		{
 			pxwm_probe_info_t info;
 			int probe = PXWM_ProbeHeader( buf, (size_t)length, &info );
-			Mem_Free( buf );
 
-			if( probe == PXWM_PROBE_OK )
+			if( probe != PXWM_PROBE_OK )
 			{
-				if( crash )
-					Host_Error( "%s is a PXWM %u.%u map (%u chunks); PXWM runtime loading is not implemented in this engine build\n",
-						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
-				else
-					Con_Printf( S_ERROR "%s is a PXWM %u.%u map (%u chunks); PXWM runtime loading is not implemented in this engine build\n",
-						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
-			}
-			else
-			{
+				Mem_Free( buf );
 				if( crash )
 					Host_Error( "%s is an invalid PXWM map: %s\n", tempname, PXWM_ProbeErrorString( probe ));
 				else
 					Con_Printf( S_ERROR "%s is an invalid PXWM map: %s\n", tempname, PXWM_ProbeErrorString( probe ));
+				return NULL;
 			}
-			return NULL;
+			if( !Host_IsDedicated( ))
+			{
+				Mem_Free( buf );
+				if( crash )
+					Host_Error( "%s is a PXWM %u.%u map (%u chunks); the PrimeXT client PXWM renderer is not implemented yet (dedicated server path only)\n",
+						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
+				else
+					Con_Printf( S_ERROR "%s is a PXWM %u.%u map (%u chunks); the PrimeXT client PXWM renderer is not implemented yet (dedicated server path only)\n",
+						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
+				return NULL;
+			}
+			Mod_LoadPxwmModel( mod, buf, (size_t)length, &loaded );
+			break;
 		}
 		Mem_Free( buf );
 		if( crash ) Host_Error( "%s has unknown format\n", tempname );

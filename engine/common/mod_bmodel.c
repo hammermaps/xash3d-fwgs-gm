@@ -4443,6 +4443,11 @@ qboolean Mod_TestBmodelLumps( file_t *f, const char *name, byte *mod_base, size_
 Mod_LoadBrushModel
 =================
 */
+void Mod_SetWorldModel( model_t *mod )
+{
+	worldmodel = mod;
+}
+
 void Mod_LoadBrushModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded )
 {
 	char poolname[MAX_VA_STRING];

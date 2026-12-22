@@ -69,6 +69,7 @@ typedef struct pxwm_collision_shape_s
 
 uint32_t pxwm_world_collision_shape_count(const pxwm_world_t *world);
 int pxwm_world_collision_shape_info(const pxwm_world_t *world, uint32_t index, pxwm_collision_shape_t *out);
+int pxwm_world_cell_origin(const pxwm_world_t *world, uint64_t cell_id, double origin[3]);
 
 uint32_t pxwm_world_entity_count(const pxwm_world_t *world);
 int pxwm_world_entity_info(const pxwm_world_t *world, uint32_t index, const char **classname,

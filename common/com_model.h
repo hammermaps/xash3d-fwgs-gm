@@ -46,7 +46,8 @@ typedef enum
 	mod_brush,
 	mod_sprite,
 	mod_alias,
-	mod_studio
+	mod_studio,
+	mod_pxwm
 } modtype_t;
 
 typedef struct
@@ -694,7 +695,8 @@ typedef enum
 	mod_brush, 
 	mod_sprite, 
 	mod_alias, 
-	mod_studio
+	mod_studio,
+	mod_pxwm
 } modtype_t;
 
 //  model flags (stored in model_t->flags)
