@@ -602,6 +602,32 @@ namespace pxwm
 			return true;
 		}
 
+		bool ParseAssetsChunk(const std::vector<uint8_t> &payload, std::vector<Asset> &assets,
+			const std::vector<std::string> &strings, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || count > 65536 || count > r.Remaining() / 20)
+				return SetError(error, "invalid/truncated ASET chunk count");
+			assets.reserve(assets.size() + count);
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				Asset a;
+				uint32_t path_ref = 0, flags = 0;
+				if (!r.U32(path_ref) || !r.U32(flags) || !r.U32(a.crc32) || !r.U64(a.expected_size))
+					return SetError(error, "truncated ASET record");
+				if (!CheckStringRef(strings, path_ref, a.path, error))
+					return false;
+				if (a.path.empty())
+					return SetError(error, "empty ASET asset path");
+				a.flags = flags;
+				assets.push_back(std::move(a));
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in ASET chunk");
+			return true;
+		}
+
 		bool FindCell(const std::vector<Cell> &cells, uint64_t id, const Cell **out)
 		{
 			if (id == kGlobalCellId)
@@ -1007,6 +1033,14 @@ namespace pxwm
 				|| light.intensity < 0 || light.radius < 0)
 				return SetError(error, "invalid light values");
 		}
+		std::unordered_map<std::string, bool> asset_paths;
+		for (const Asset &a : world.assets)
+		{
+			if (a.path.empty() || !ValidateString(a.path, error))
+				return SetError(error, "invalid or empty asset path");
+			if (!asset_paths.emplace(a.path, true).second)
+				return SetError(error, "duplicate asset path");
+		}
 		std::unordered_map<uint64_t, bool> visibility_seen;
 		for (const CellVisibility &cv : world.visibility)
 		{
@@ -1322,9 +1356,12 @@ namespace pxwm
 				break;
 			case kChunkLightmaps:
 			case kChunkLightProbes:
-			case kChunkAssets:
 				if (c.info.required())
 					return SetError(error, "required optional-chunk type is not implemented in this prototype: " + ChunkTypeString(c.info.type));
+				break;
+			case kChunkAssets:
+				if (!ParseAssetsChunk(c.payload, parsed.assets, parsed.strings, error))
+					return false;
 				break;
 			case kChunkVisibility:
 				if (!ParseVisibilityChunk(c.payload, parsed.visibility, error))
@@ -1426,6 +1463,7 @@ namespace pxwm
 				return id;
 			};
 			for (const Material &m : world.materials) { addString(m.name); addString(m.base_texture); }
+			for (const Asset &a : world.assets) addString(a.path);
 			for (const Entity &e : world.entities)
 			{
 				addString(e.classname);
@@ -1457,6 +1495,19 @@ namespace pxwm
 				w.U32(0);
 			}
 			addChunk(kChunkMaterials, kChunkFlagRequired, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		if (!world.assets.empty())
+		{
+			ByteWriter w;
+			w.U32(uint32_t(world.assets.size()));
+			for (const Asset &a : world.assets)
+			{
+				w.U32(StringRef(string_lookup, a.path));
+				w.U32(a.flags);
+				w.U32(a.crc32);
+				w.U64(a.expected_size);
+			}
+			addChunk(kChunkAssets, 0, 1, 0, kGlobalCellId, std::move(w.data));
 		}
 		{
 			ByteWriter w;
@@ -1700,6 +1751,12 @@ namespace pxwm
 		s << "materials=" << world.materials.size() << "\n";
 		for (const Material &m : world.materials)
 			s << "  material " << m.id << " " << m.name << " texture=" << m.base_texture << " shader=" << m.shader << " flags=0x" << std::hex << m.flags << std::dec << "\n";
+		if (!world.assets.empty())
+		{
+			s << "assets=" << world.assets.size() << "\n";
+			for (const Asset &a : world.assets)
+				s << "  asset " << a.path << " size=" << a.expected_size << " crc=0x" << std::hex << a.crc32 << std::dec << " flags=" << a.flags << "\n";
+		}
 		s << "entities=" << world.entities.size() << "\n";
 		for (const Entity &e : world.entities)
 		{

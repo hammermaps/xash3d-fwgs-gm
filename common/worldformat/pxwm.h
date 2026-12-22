@@ -226,6 +226,14 @@ namespace pxwm
 		uint64_t cell_id = kGlobalCellId;
 	};
 
+	struct Asset
+	{
+		std::string path;
+		uint64_t expected_size = 0;
+		uint32_t crc32 = 0;
+		uint32_t flags = 0;
+	};
+
 	struct CellVisibility
 	{
 		uint64_t cell_id = 0;
@@ -256,6 +264,7 @@ namespace pxwm
 		std::vector<CollisionShape> collision_shapes;
 		std::vector<Patch> patches;
 		std::vector<Light> lights;
+		std::vector<Asset> assets; // optional ASET asset manifest
 		std::vector<CellVisibility> visibility; // optional VISI chunk per-cell lists
 		std::vector<RawChunk> unknown_chunks; // unknown optional chunks preserved by tools
 		std::vector<ChunkRecord> source_chunks; // metadata of parsed file, not serialized directly
