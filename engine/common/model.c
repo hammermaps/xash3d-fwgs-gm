@@ -23,6 +23,7 @@ GNU General Public License for more details.
 #include "enginefeatures.h"
 #include "client.h"
 #include "server.h"
+#include "pxwm_probe.h"
 
 static model_info_t	mod_crcinfo[MAX_MODELS];
 static model_t	mod_known[MAX_MODELS];
@@ -359,6 +360,30 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 		Mod_LoadBrushModel( mod, buf, length, &loaded );
 		break;
 	default:
+		if( length >= 4 && memcmp( buf, "PXWM", 4 ) == 0 )
+		{
+			pxwm_probe_info_t info;
+			int probe = PXWM_ProbeHeader( buf, (size_t)length, &info );
+			Mem_Free( buf );
+
+			if( probe == PXWM_PROBE_OK )
+			{
+				if( crash )
+					Host_Error( "%s is a PXWM %u.%u map (%u chunks); PXWM runtime loading is not implemented in this engine build\n",
+						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
+				else
+					Con_Printf( S_ERROR "%s is a PXWM %u.%u map (%u chunks); PXWM runtime loading is not implemented in this engine build\n",
+						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
+			}
+			else
+			{
+				if( crash )
+					Host_Error( "%s is an invalid PXWM map: %s\n", tempname, PXWM_ProbeErrorString( probe ));
+				else
+					Con_Printf( S_ERROR "%s is an invalid PXWM map: %s\n", tempname, PXWM_ProbeErrorString( probe ));
+			}
+			return NULL;
+		}
 		Mem_Free( buf );
 		if( crash ) Host_Error( "%s has unknown format\n", tempname );
 		else Con_Printf( S_ERROR "%s has unknown format\n", tempname );
