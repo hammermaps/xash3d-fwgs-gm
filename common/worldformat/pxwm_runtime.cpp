@@ -1,0 +1,576 @@
+/*
+ * PrimeXT World Map (PXWM) runtime prototype.
+ * Copyright (C) 2026 PrimeXT contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "pxwm_runtime.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <sstream>
+
+namespace pxwm
+{
+	namespace
+	{
+		constexpr double kPi = 3.14159265358979323846;
+		constexpr double kClipEpsilon = 1e-4;
+
+		bool SetError(std::string &error, const std::string &message)
+		{
+			error = message;
+			return false;
+		}
+
+		bool IsFinite(double v)
+		{
+			return std::isfinite(v);
+		}
+
+		bool IsFinite3(const double v[3])
+		{
+			return IsFinite(v[0]) && IsFinite(v[1]) && IsFinite(v[2]);
+		}
+
+		bool ValidCellSize(uint32_t cell_size)
+		{
+			return cell_size >= 1024 && cell_size <= 32768 && (cell_size & (cell_size - 1)) == 0;
+		}
+
+		std::string Upper(const std::string &s)
+		{
+			std::string out = s;
+			for (char &c : out)
+				if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+			return out;
+		}
+
+		void MaterialColor(const World &world, uint32_t material_id, double rgb[3])
+		{
+			rgb[0] = 0.55; rgb[1] = 0.55; rgb[2] = 0.55;
+			for (const Material &mat : world.materials)
+			{
+				if (mat.id != material_id)
+					continue;
+				const std::string name = Upper(mat.name);
+				if (name.find("ACCENT") != std::string::npos || name.find("BLUE") != std::string::npos)
+				{
+					rgb[0] = 0.18; rgb[1] = 0.43; rgb[2] = 0.95;
+				}
+				else if (name.find("CONCRETE") != std::string::npos || name.find("STONE") != std::string::npos)
+				{
+					rgb[0] = 0.62; rgb[1] = 0.60; rgb[2] = 0.56;
+				}
+				else
+				{
+					const double h = std::fmod(double(material_id) * 0.61803398875, 1.0);
+					rgb[0] = 0.35 + 0.35 * std::fabs(std::sin(h * 2.0 * kPi));
+					rgb[1] = 0.35 + 0.35 * std::fabs(std::sin((h + 0.33) * 2.0 * kPi));
+					rgb[2] = 0.35 + 0.35 * std::fabs(std::sin((h + 0.66) * 2.0 * kPi));
+				}
+				break;
+			}
+		}
+
+		struct RuntimeLight
+		{
+			double origin[3] = { 0, 0, 0 };
+			double color[3] = { 1, 1, 1 };
+			double intensity = 1.0;
+			double radius = 512.0;
+		};
+
+		void AddLight(const double origin[3], const double color[3], double intensity, double radius,
+			std::vector<RuntimeLight> &lights)
+		{
+			if (!IsFinite3(origin) || !IsFinite3(color) || !IsFinite(intensity) || !IsFinite(radius))
+				return;
+			RuntimeLight l;
+			for (int a = 0; a < 3; ++a)
+			{
+				l.origin[a] = origin[a];
+				l.color[a] = color[a];
+			}
+			l.intensity = intensity;
+			l.radius = radius;
+			lights.push_back(l);
+		}
+
+		void CollectLights(const World &world, std::vector<RuntimeLight> &lights)
+		{
+			for (const Light &light : world.lights)
+			{
+				const double color[3] = { double(light.color[0]), double(light.color[1]), double(light.color[2]) };
+				AddLight(light.origin, color, double(light.intensity), double(light.radius), lights);
+			}
+			for (const Entity &ent : world.entities)
+			{
+				const std::string cls = Upper(ent.classname);
+				if (cls.find("LIGHT") == std::string::npos)
+					continue;
+				double color[3] = { 1.0, 1.0, 1.0 };
+				double intensity = 1.0;
+				double radius = 512.0;
+				for (const auto &kv : ent.keyvalues)
+				{
+					const std::string key = Upper(kv.first);
+					if (key == "_LIGHT" || key == "LIGHT" || key == "COLOR")
+					{
+						double r = 255, g = 255, b = 255;
+						if (std::sscanf(kv.second.c_str(), "%lf %lf %lf", &r, &g, &b) == 3)
+						{
+							color[0] = r / 255.0;
+							color[1] = g / 255.0;
+							color[2] = b / 255.0;
+						}
+					}
+					else if (key == "INTENSITY" || key == "_INTENSITY")
+					{
+						double v = std::atof(kv.second.c_str());
+						if (IsFinite(v) && v >= 0) intensity = v;
+					}
+					else if (key == "RADIUS" || key == "_RADIUS" || key == "DISTANCE")
+					{
+						double v = std::atof(kv.second.c_str());
+						if (IsFinite(v) && v > 0) radius = v;
+					}
+				}
+				AddLight(ent.origin, color, intensity, radius, lights);
+			}
+		}
+
+		double Shade(const double world_pos[3], const double normal[3], const double base_rgb[3],
+			const std::vector<RuntimeLight> &lights, double out_rgb[3])
+		{
+			double rgb[3] = { base_rgb[0] * 0.28, base_rgb[1] * 0.28, base_rgb[2] * 0.28 };
+			// Fixed fill light so surfaces hidden from point lights remain readable.
+			const double fill_dir[3] = { 0.32, -0.28, 0.90 };
+			const double fill_dot = std::fabs(normal[0] * fill_dir[0] + normal[1] * fill_dir[1] + normal[2] * fill_dir[2]);
+			for (int a = 0; a < 3; ++a)
+				rgb[a] += base_rgb[a] * 0.32 * fill_dot;
+			for (const RuntimeLight &light : lights)
+			{
+				const double dx = light.origin[0] - world_pos[0];
+				const double dy = light.origin[1] - world_pos[1];
+				const double dz = light.origin[2] - world_pos[2];
+				const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+				if (dist > light.radius)
+					continue;
+				const double atten = (1.0 - dist / light.radius) * light.intensity;
+				if (atten <= 0.0)
+					continue;
+				double nx = 0, ny = 0, nz = 0;
+				if (dist > 1e-9) { nx = dx / dist; ny = dy / dist; nz = dz / dist; }
+				const double ndotl = std::fabs(normal[0] * nx + normal[1] * ny + normal[2] * nz);
+				const double factor = atten * (0.15 + 0.85 * ndotl);
+				for (int a = 0; a < 3; ++a)
+					rgb[a] += base_rgb[a] * light.color[a] * factor;
+			}
+			double max_c = 0.0;
+			for (int a = 0; a < 3; ++a) max_c = std::max(max_c, rgb[a]);
+			// Soft shoulder to keep bright static lights visible without clipping hard.
+			const double scale = max_c > 1.0 ? (1.0 / max_c) : 1.0;
+			for (int a = 0; a < 3; ++a)
+				out_rgb[a] = std::max(0.0, std::min(1.0, rgb[a] * scale));
+			return out_rgb[0] + out_rgb[1] + out_rgb[2];
+		}
+
+		struct ClipPoint
+		{
+			double p[3];
+		};
+
+		bool ClipNear(const ClipPoint in[3], double near_z, ClipPoint out[4], int &out_count)
+		{
+			out_count = 0;
+			ClipPoint input[4];
+			for (int i = 0; i < 3; ++i) input[i] = in[i];
+			int count = 3;
+			auto inside = [&](const ClipPoint &p) { return p.p[2] >= near_z; };
+			for (int i = 0; i < count; ++i)
+			{
+				const ClipPoint &a = input[i];
+				const ClipPoint &b = input[(i + 1) % count];
+				const bool ina = inside(a), inb = inside(b);
+				if (ina)
+					out[out_count++] = a;
+				if (ina != inb)
+				{
+					const double dz = b.p[2] - a.p[2];
+					double t = std::fabs(dz) > 1e-18 ? (near_z - a.p[2]) / dz : 0.0;
+					t = std::max(0.0, std::min(1.0, t));
+					ClipPoint p;
+					for (int k = 0; k < 3; ++k) p.p[k] = a.p[k] + (b.p[k] - a.p[k]) * t;
+					p.p[2] = near_z;
+					out[out_count++] = p;
+				}
+			}
+			return out_count >= 3;
+		}
+
+		void RasterizeTriangle(const ClipPoint &a, const ClipPoint &b, const ClipPoint &c,
+			const double color[3], const RenderCamera &camera, RenderTarget &target, std::vector<double> &zbuf,
+			RenderStats &stats, double focal, uint64_t &writes)
+		{
+			const double cx = double(camera.width) * 0.5;
+			const double cy = double(camera.height) * 0.5;
+			auto project = [&](const ClipPoint &p, double &sx, double &sy, double &invz)
+			{
+				invz = 1.0 / p.p[2];
+				sx = cx + p.p[0] * focal * invz;
+				sy = cy - p.p[1] * focal * invz;
+			};
+			double x0, y0, z0, x1, y1, z1, x2, y2, z2;
+			project(a, x0, y0, z0);
+			project(b, x1, y1, z1);
+			project(c, x2, y2, z2);
+			const double area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+			if (std::fabs(area) < 1e-12)
+				return;
+			const double min_x = std::min(x0, std::min(x1, x2));
+			const double max_x = std::max(x0, std::max(x1, x2));
+			const double min_y = std::min(y0, std::min(y1, y2));
+			const double max_y = std::max(y0, std::max(y1, y2));
+			int ix0 = std::max(0, int(std::floor(min_x)));
+			int ix1 = std::min(camera.width - 1, int(std::ceil(max_x)));
+			int iy0 = std::max(0, int(std::floor(min_y)));
+			int iy1 = std::min(camera.height - 1, int(std::ceil(max_y)));
+			if (ix0 > ix1 || iy0 > iy1)
+				return;
+			const double inv_area = 1.0 / area;
+			const uint8_t r = uint8_t(std::max(0.0, std::min(255.0, std::round(color[0] * 255.0))));
+			const uint8_t g = uint8_t(std::max(0.0, std::min(255.0, std::round(color[1] * 255.0))));
+			const uint8_t bl = uint8_t(std::max(0.0, std::min(255.0, std::round(color[2] * 255.0))));
+			bool any = false;
+			for (int y = iy0; y <= iy1; ++y)
+			{
+				const double py = double(y) + 0.5;
+				for (int x = ix0; x <= ix1; ++x)
+				{
+					const double px = double(x) + 0.5;
+					const double w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) * inv_area;
+					const double w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) * inv_area;
+					const double w2 = 1.0 - w0 - w1;
+					if (w0 < -kClipEpsilon || w1 < -kClipEpsilon || w2 < -kClipEpsilon)
+						continue;
+					const double invz = w0 * z0 + w1 * z1 + w2 * z2;
+					const size_t idx = size_t(y) * size_t(camera.width) + size_t(x);
+					if (invz <= zbuf[idx])
+						continue;
+					zbuf[idx] = invz;
+					const size_t off = idx * 3;
+					target.rgb[off + 0] = r;
+					target.rgb[off + 1] = g;
+					target.rgb[off + 2] = bl;
+					++writes;
+					any = true;
+				}
+			}
+			if (any)
+				stats.triangles_rasterized++;
+		}
+
+		void TransformPoint(const double rel[3], const double forward[3], const double right[3],
+			const double up[3], ClipPoint &out)
+		{
+			out.p[0] = rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2];
+			out.p[1] = rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2];
+			out.p[2] = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
+		}
+	}
+
+	bool RuntimeWorld::BuildIndex(std::string &error)
+	{
+		if (!ValidCellSize(m_world.info.cell_size))
+			return SetError(error, "runtime: invalid cell size");
+		m_grid.cell_size = m_world.info.cell_size;
+		for (int a = 0; a < 3; ++a) m_grid.origin[a] = m_world.info.grid_origin[a];
+		m_cell_index.clear();
+		for (size_t i = 0; i < m_world.cells.size(); ++i)
+		{
+			if (!m_cell_index.emplace(m_world.cells[i].id, i).second)
+				return SetError(error, "runtime: duplicate cell id");
+		}
+		m_stats = RuntimeStats();
+		m_stats.cells = uint32_t(m_world.cells.size());
+		m_stats.materials = uint32_t(m_world.materials.size());
+		m_stats.entities = uint32_t(m_world.entities.size());
+		m_stats.meshes = uint32_t(m_world.meshes.size());
+		m_stats.collision_shapes = uint32_t(m_world.collision_shapes.size());
+		m_stats.patches = uint32_t(m_world.patches.size());
+		m_stats.lights = uint32_t(m_world.lights.size());
+		m_stats.unknown_optional_chunks = uint32_t(m_world.unknown_chunks.size());
+		for (const Mesh &mesh : m_world.meshes)
+		{
+			if (mesh.indices.size() / 3 > std::numeric_limits<uint32_t>::max() - m_stats.render_triangles)
+				return SetError(error, "runtime: render triangle count overflow");
+			m_stats.render_triangles += uint32_t(mesh.indices.size() / 3);
+		}
+		for (const CollisionShape &shape : m_world.collision_shapes)
+		{
+			if (shape.indices.size() / 3 > std::numeric_limits<uint32_t>::max() - m_stats.collision_triangles)
+				return SetError(error, "runtime: collision triangle count overflow");
+			m_stats.collision_triangles += uint32_t(shape.indices.size() / 3);
+		}
+		error.clear();
+		return true;
+	}
+
+	bool RuntimeWorld::LoadFromBytes(const uint8_t *data, size_t size, std::string &error)
+	{
+		World parsed;
+		if (!ParseBytes(data, size, parsed, error))
+			return false;
+		RuntimeWorld candidate;
+		candidate.m_world = std::move(parsed);
+		if (!candidate.BuildIndex(error))
+			return false;
+		*this = std::move(candidate);
+		error.clear();
+		return true;
+	}
+
+	bool RuntimeWorld::LoadFromFile(const std::string &path, std::string &error)
+	{
+		World parsed;
+		if (!ParseFile(path, parsed, error))
+			return false;
+		RuntimeWorld candidate;
+		candidate.m_world = std::move(parsed);
+		if (!candidate.BuildIndex(error))
+			return false;
+		*this = std::move(candidate);
+		error.clear();
+		return true;
+	}
+
+	bool RuntimeWorld::FindCell(uint64_t cell_id, const Cell **out) const
+	{
+		if (cell_id == kGlobalCellId)
+		{
+			if (out) *out = nullptr;
+			return true;
+		}
+		auto it = m_cell_index.find(cell_id);
+		if (it == m_cell_index.end())
+			return false;
+		if (out) *out = &m_world.cells[it->second];
+		return true;
+	}
+
+	bool RuntimeWorld::CellForPoint(const double world[3], const Cell **out) const
+	{
+		int32_t idx[3] = {};
+		if (!m_grid.IndexForPoint(world, idx))
+			return false;
+		uint64_t id = 0;
+		if (!m_grid.IdForIndex(idx[0], idx[1], idx[2], id))
+			return false;
+		return FindCell(id, out);
+	}
+
+	bool RuntimeWorld::LocalToWorld(uint64_t cell_id, const float local[3], double world[3], std::string &error) const
+	{
+		const Cell *cell = nullptr;
+		if (!FindCell(cell_id, &cell))
+			return SetError(error, "runtime: unknown cell for local->world transform");
+		for (int a = 0; a < 3; ++a)
+			world[a] = (cell ? double(cell->origin[a]) : 0.0) + double(local[a]);
+		error.clear();
+		return true;
+	}
+
+	bool RuntimeWorld::WorldToLocal(uint64_t cell_id, const double world[3], float local[3], std::string &error) const
+	{
+		const Cell *cell = nullptr;
+		if (!FindCell(cell_id, &cell))
+			return SetError(error, "runtime: unknown cell for world->local transform");
+		for (int a = 0; a < 3; ++a)
+			local[a] = float(world[a] - (cell ? double(cell->origin[a]) : 0.0));
+		error.clear();
+		return true;
+	}
+
+	bool RuntimeWorld::TraceLine(const double start[3], const double end[3], TraceResult &result, std::string &error) const
+	{
+		return TraceWorld(m_world, start, end, result, error);
+	}
+
+	bool RuntimeWorld::Render(const RenderCamera &camera, RenderTarget &target, std::string &error) const
+	{
+		if (camera.width <= 0 || camera.height <= 0 || camera.width > 4096 || camera.height > 4096)
+			return SetError(error, "runtime render: invalid target dimensions");
+		if (!IsFinite(camera.fov_x) || camera.fov_x < 1.0 || camera.fov_x > 170.0)
+			return SetError(error, "runtime render: invalid fov");
+		if (!IsFinite(camera.near_z) || camera.near_z <= 0.0)
+			return SetError(error, "runtime render: invalid near plane");
+		if (!IsFinite3(camera.origin))
+			return SetError(error, "runtime render: non-finite camera origin");
+		int32_t cam_idx[3] = {};
+		if (!m_grid.IndexForPoint(camera.origin, cam_idx))
+			return SetError(error, "runtime render: camera outside cell grid");
+		int64_t base[3] = {};
+		if (!m_grid.OriginForIndex(cam_idx[0], cam_idx[1], cam_idx[2], base))
+			return SetError(error, "runtime render: camera cell origin overflow");
+		double cam_local[3] = {};
+		for (int a = 0; a < 3; ++a) cam_local[a] = camera.origin[a] - double(base[a]);
+
+		const double yaw = camera.yaw * kPi / 180.0;
+		const double pitch = camera.pitch * kPi / 180.0;
+		const double cp = std::cos(pitch), sp = std::sin(pitch);
+		const double cy = std::cos(yaw), sy = std::sin(yaw);
+		const double forward[3] = { cp * cy, cp * sy, sp };
+		double right[3] = { sy, -cy, 0.0 };
+		double rlen = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+		if (rlen < 1e-12) { right[0] = 0; right[1] = 1; right[2] = 0; rlen = 1; }
+		for (int a = 0; a < 3; ++a) right[a] /= rlen;
+		const double up[3] = {
+			right[1] * forward[2] - right[2] * forward[1],
+			right[2] * forward[0] - right[0] * forward[2],
+			right[0] * forward[1] - right[1] * forward[0]
+		};
+
+		target.width = camera.width;
+		target.height = camera.height;
+		target.rgb.assign(size_t(camera.width) * size_t(camera.height) * 3, 0);
+		for (size_t i = 0; i < size_t(camera.width) * size_t(camera.height); ++i)
+		{
+			target.rgb[i * 3 + 0] = 10;
+			target.rgb[i * 3 + 1] = 12;
+			target.rgb[i * 3 + 2] = 18;
+		}
+		target.stats = RenderStats();
+		std::vector<double> zbuf(size_t(camera.width) * size_t(camera.height), 0.0);
+		std::vector<RuntimeLight> lights;
+		CollectLights(m_world, lights);
+		const double focal = double(camera.width) * 0.5 / std::tan(camera.fov_x * kPi / 360.0);
+		uint64_t pixel_writes = 0;
+
+		// Track which cells contribute visible triangles.
+		std::vector<bool> cell_touched(m_world.cells.size(), false);
+
+		for (const Mesh &mesh : m_world.meshes)
+		{
+			const Cell *cell = nullptr;
+			if (!FindCell(mesh.cell_id, &cell))
+				continue;
+			const double origin[3] = { cell ? double(cell->origin[0]) : 0.0, cell ? double(cell->origin[1]) : 0.0, cell ? double(cell->origin[2]) : 0.0 };
+			for (size_t s = 0; s < mesh.submeshes.size(); ++s)
+			{
+				const Submesh &sm = mesh.submeshes[s];
+				double base_rgb[3];
+				MaterialColor(m_world, sm.material_id, base_rgb);
+				for (uint32_t i = sm.first_index; i + 2 < sm.first_index + sm.index_count; i += 3)
+				{
+					const uint32_t ia = mesh.indices[i], ib = mesh.indices[i + 1], ic = mesh.indices[i + 2];
+					if (ia >= mesh.vertices.size() || ib >= mesh.vertices.size() || ic >= mesh.vertices.size())
+						continue;
+					const Vertex &va = mesh.vertices[ia];
+					const Vertex &vb = mesh.vertices[ib];
+					const Vertex &vc = mesh.vertices[ic];
+					target.stats.triangles_total++;
+					target.stats.triangles_submitted++;
+					double lp[3][3], wp[3][3];
+					for (int k = 0; k < 3; ++k)
+					{
+						const Vertex &v = k == 0 ? va : (k == 1 ? vb : vc);
+						for (int a = 0; a < 3; ++a)
+						{
+							lp[k][a] = double(v.position[a]);
+							wp[k][a] = origin[a] + lp[k][a];
+						}
+					}
+					const double e1[3] = { lp[1][0] - lp[0][0], lp[1][1] - lp[0][1], lp[1][2] - lp[0][2] };
+					const double e2[3] = { lp[2][0] - lp[0][0], lp[2][1] - lp[0][1], lp[2][2] - lp[0][2] };
+					double normal[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+					double nlen = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+					if (nlen < 1e-12)
+						continue;
+					for (int a = 0; a < 3; ++a) normal[a] /= nlen;
+					double centroid[3] = {
+						(wp[0][0] + wp[1][0] + wp[2][0]) / 3.0,
+						(wp[0][1] + wp[1][1] + wp[2][1]) / 3.0,
+						(wp[0][2] + wp[1][2] + wp[2][2]) / 3.0
+					};
+					double shaded[3];
+					Shade(centroid, normal, base_rgb, lights, shaded);
+
+					ClipPoint cam_pts[3];
+					for (int k = 0; k < 3; ++k)
+					{
+						const double rel[3] = {
+							(origin[0] - double(base[0])) + lp[k][0] - cam_local[0],
+							(origin[1] - double(base[1])) + lp[k][1] - cam_local[1],
+							(origin[2] - double(base[2])) + lp[k][2] - cam_local[2]
+						};
+						TransformPoint(rel, forward, right, up, cam_pts[k]);
+					}
+					// Entirely behind the camera?
+					if (cam_pts[0].p[2] < camera.near_z && cam_pts[1].p[2] < camera.near_z && cam_pts[2].p[2] < camera.near_z)
+					{
+						target.stats.triangles_culled++;
+						continue;
+					}
+					ClipPoint poly[4];
+					int count = 0;
+					if (!ClipNear(cam_pts, camera.near_z, poly, count))
+					{
+						target.stats.triangles_culled++;
+						continue;
+					}
+					for (int k = 1; k + 1 < count; ++k)
+					{
+						RasterizeTriangle(poly[0], poly[k], poly[k + 1], shaded, camera, target, zbuf, target.stats, focal, pixel_writes);
+					}
+					if (!cell_touched.empty() && cell)
+					{
+						auto it = m_cell_index.find(mesh.cell_id);
+						if (it != m_cell_index.end()) cell_touched[it->second] = true;
+					}
+				}
+			}
+		}
+		target.stats.pixels_covered = pixel_writes;
+		for (bool touched : cell_touched)
+			if (touched) target.stats.cells_touched++;
+		error.clear();
+		return true;
+	}
+
+	std::string RuntimeWorld::Describe() const
+	{
+		std::ostringstream s;
+		s << "PXWM runtime: cells=" << m_stats.cells
+			<< " meshes=" << m_stats.meshes
+			<< " render_triangles=" << m_stats.render_triangles
+			<< " collision_shapes=" << m_stats.collision_shapes
+			<< " collision_triangles=" << m_stats.collision_triangles
+			<< " entities=" << m_stats.entities
+			<< " lights=" << m_stats.lights
+			<< " patches=" << m_stats.patches
+			<< " unknown_optional_chunks=" << m_stats.unknown_optional_chunks
+			<< " cell_size=" << m_grid.cell_size << "\n";
+		return s.str();
+	}
+
+	bool WritePpm(const RenderTarget &target, const std::string &path, std::string &error)
+	{
+		if (target.width <= 0 || target.height <= 0
+			|| target.rgb.size() != size_t(target.width) * size_t(target.height) * 3)
+			return SetError(error, "cannot write PPM: invalid render target");
+		FILE *f = std::fopen(path.c_str(), "wb");
+		if (!f)
+			return SetError(error, "cannot open PPM output file: " + path);
+		std::fprintf(f, "P6\n%d %d\n255\n", target.width, target.height);
+		size_t written = std::fwrite(target.rgb.data(), 1, target.rgb.size(), f);
+		bool ok = written == target.rgb.size() && std::fclose(f) == 0;
+		if (!ok)
+			return SetError(error, "failed to write PPM output file");
+		error.clear();
+		return true;
+	}
+}
