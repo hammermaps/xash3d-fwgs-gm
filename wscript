@@ -700,6 +700,7 @@ def configure(conf):
 	if not prefer_bundled_zlib:
 		conf.env.HAVE_SYSTEM_ZLIB = check_system_zlib(conf)
 
+	conf.define('XASH_ENGINE', 1)
 	conf.define('XASH_LOW_MEMORY', conf.options.LOW_MEMORY)
 
 	for i in SUBDIRS:
