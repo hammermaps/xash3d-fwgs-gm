@@ -160,44 +160,53 @@ namespace pxwm
 			}
 		}
 
-		bool SampleLightmap(const World &world,
-			const std::unordered_map<uint64_t, std::vector<const LightmapBinding *>> &bindings_by_cell,
-			uint64_t cell_id, uint32_t material_id, uint64_t owner_id, float u, float v, double out_rgb[3])
+		struct LightmapSample
 		{
+			const LightmapPage *page = nullptr;
+			const LightmapBinding *binding = nullptr;
+		};
+
+		LightmapSample FindLightmap(const World &world,
+			const std::unordered_map<uint64_t, std::vector<const LightmapBinding *>> &bindings_by_cell,
+			uint64_t cell_id, uint32_t material_id, uint64_t owner_id)
+		{
+			LightmapSample result;
 			auto it = bindings_by_cell.find(cell_id);
-			if (it == bindings_by_cell.end()) return false;
+			if (it == bindings_by_cell.end()) return result;
 			for (const LightmapBinding *binding : it->second)
 			{
 				if (!binding) continue;
 				if (binding->material_id != 0 && binding->material_id != material_id) continue;
 				if (binding->owner_id != 0 && binding->owner_id != owner_id) continue;
-				const LightmapPage *found_page = nullptr;
 				for (const LightmapPage &candidate : world.lightmap_pages)
 				{
-					if (candidate.cell_id == cell_id && candidate.local_index == binding->page_index)
-					{
-						found_page = &candidate;
-						break;
-					}
+					if (candidate.cell_id != cell_id || candidate.local_index != binding->page_index) continue;
+					if (candidate.width == 0 || candidate.height == 0 || candidate.format != 0) break;
+					if (candidate.data.size() != size_t(candidate.width) * size_t(candidate.height) * 3u) break;
+					result.page = &candidate;
+					result.binding = binding;
+					return result;
 				}
-				if (!found_page) continue;
-				const LightmapPage &page = *found_page;
-				if (page.width == 0 || page.height == 0 || page.format != 0) continue;
-				if (page.data.size() != size_t(page.width) * size_t(page.height) * 3u) continue;
-				const float du = binding->uv_max[0] - binding->uv_min[0];
-				const float dv = binding->uv_max[1] - binding->uv_min[1];
-				float nu = du > 1e-20f ? (u - binding->uv_min[0]) / du : 0.0f;
-				float nv = dv > 1e-20f ? (v - binding->uv_min[1]) / dv : 0.0f;
-				nu = std::max(0.0f, std::min(1.0f, nu));
-				nv = std::max(0.0f, std::min(1.0f, nv));
-				uint32_t x = std::min(page.width - 1, uint32_t(nu * float(page.width)));
-				uint32_t y = std::min(page.height - 1, uint32_t(nv * float(page.height)));
-				const size_t offset = (size_t(y) * size_t(page.width) + size_t(x)) * 3u;
-				for (int a = 0; a < 3; ++a)
-					out_rgb[a] = double(page.data[offset + size_t(a)]) / 255.0;
-				return true;
 			}
-			return false;
+			return result;
+		}
+
+		void SampleLightmapTexel(const LightmapSample &lm, float u, float v, double out_rgb[3])
+		{
+			if (!lm.page || !lm.binding) return;
+			const LightmapPage &page = *lm.page;
+			const LightmapBinding &binding = *lm.binding;
+			const float du = binding.uv_max[0] - binding.uv_min[0];
+			const float dv = binding.uv_max[1] - binding.uv_min[1];
+			float nu = du > 1e-20f ? (u - binding.uv_min[0]) / du : 0.0f;
+			float nv = dv > 1e-20f ? (v - binding.uv_min[1]) / dv : 0.0f;
+			nu = std::max(0.0f, std::min(1.0f, nu));
+			nv = std::max(0.0f, std::min(1.0f, nv));
+			const uint32_t x = std::min(page.width - 1, uint32_t(nu * float(page.width)));
+			const uint32_t y = std::min(page.height - 1, uint32_t(nv * float(page.height)));
+			const size_t offset = (size_t(y) * size_t(page.width) + size_t(x)) * 3u;
+			for (int a = 0; a < 3; ++a)
+				out_rgb[a] = double(page.data[offset + size_t(a)]) / 255.0;
 		}
 
 		double Shade(const double world_pos[3], const double normal[3], const double base_rgb[3],
@@ -256,6 +265,7 @@ namespace pxwm
 		struct ClipPoint
 		{
 			double p[3];
+			float uv[2] = { 0, 0 };
 		};
 
 		bool ClipNear(const ClipPoint in[3], double near_z, ClipPoint out[4], int &out_count)
@@ -280,6 +290,7 @@ namespace pxwm
 					ClipPoint p;
 					for (int k = 0; k < 3; ++k) p.p[k] = a.p[k] + (b.p[k] - a.p[k]) * t;
 					p.p[2] = near_z;
+					for (int k = 0; k < 2; ++k) p.uv[k] = a.uv[k] + (b.uv[k] - a.uv[k]) * float(t);
 					out[out_count++] = p;
 				}
 			}
@@ -287,7 +298,8 @@ namespace pxwm
 		}
 
 		void RasterizeTriangle(const ClipPoint &a, const ClipPoint &b, const ClipPoint &c,
-			const double color[3], const RenderCamera &camera, RenderTarget &target, std::vector<double> &zbuf,
+			const double color[3], const double base_rgb[3], const double dynamic_rgb[3],
+			const LightmapSample &lightmap, const RenderCamera &camera, RenderTarget &target, std::vector<double> &zbuf,
 			RenderStats &stats, double focal, uint64_t &writes)
 		{
 			const double cx = double(camera.width) * 0.5;
@@ -316,9 +328,7 @@ namespace pxwm
 			if (ix0 > ix1 || iy0 > iy1)
 				return;
 			const double inv_area = 1.0 / area;
-			const uint8_t r = uint8_t(std::max(0.0, std::min(255.0, std::round(color[0] * 255.0))));
-			const uint8_t g = uint8_t(std::max(0.0, std::min(255.0, std::round(color[1] * 255.0))));
-			const uint8_t bl = uint8_t(std::max(0.0, std::min(255.0, std::round(color[2] * 255.0))));
+			const bool has_lm = lightmap.page && lightmap.binding;
 			bool any = false;
 			for (int y = iy0; y <= iy1; ++y)
 			{
@@ -337,9 +347,24 @@ namespace pxwm
 						continue;
 					zbuf[idx] = invz;
 					const size_t off = idx * 3;
-					target.rgb[off + 0] = r;
-					target.rgb[off + 1] = g;
-					target.rgb[off + 2] = bl;
+					double pixel[3] = { color[0], color[1], color[2] };
+					if (has_lm)
+					{
+						const double wsum = invz;
+						float u = 0.0f, v = 0.0f;
+						if (std::fabs(wsum) > 1e-18)
+						{
+							u = float((w0 * double(a.uv[0]) * z0 + w1 * double(b.uv[0]) * z1 + w2 * double(c.uv[0]) * z2) / wsum);
+							v = float((w0 * double(a.uv[1]) * z0 + w1 * double(b.uv[1]) * z1 + w2 * double(c.uv[1]) * z2) / wsum);
+						}
+						double lm_rgb[3] = { 0, 0, 0 };
+						SampleLightmapTexel(lightmap, u, v, lm_rgb);
+						for (int k = 0; k < 3; ++k)
+							pixel[k] = dynamic_rgb[k] * 0.35 + base_rgb[k] * lm_rgb[k] * 0.65;
+					}
+					target.rgb[off + 0] = uint8_t(std::max(0.0, std::min(255.0, std::round(pixel[0] * 255.0))));
+					target.rgb[off + 1] = uint8_t(std::max(0.0, std::min(255.0, std::round(pixel[1] * 255.0))));
+					target.rgb[off + 2] = uint8_t(std::max(0.0, std::min(255.0, std::round(pixel[2] * 255.0))));
 					++writes;
 					any = true;
 				}
@@ -674,14 +699,7 @@ namespace pxwm
 					};
 					double shaded[3];
 					Shade(centroid, normal, base_rgb, lights, mesh_probes, shaded);
-					const float mu = (va.uv[0] + vb.uv[0] + vc.uv[0]) / 3.0f;
-					const float mv = (va.uv[1] + vb.uv[1] + vc.uv[1]) / 3.0f;
-					double lm_rgb[3];
-					if (SampleLightmap(m_world, m_lightmaps, mesh.cell_id, sm.material_id, mesh.owner_id, mu, mv, lm_rgb))
-					{
-						for (int a = 0; a < 3; ++a)
-							shaded[a] = shaded[a] * 0.35 + base_rgb[a] * lm_rgb[a] * 0.65;
-					}
+					const LightmapSample lightmap = FindLightmap(m_world, m_lightmaps, mesh.cell_id, sm.material_id, mesh.owner_id);
 
 					ClipPoint cam_pts[3];
 					for (int k = 0; k < 3; ++k)
@@ -692,6 +710,9 @@ namespace pxwm
 							(origin[2] - double(base[2])) + lp[k][2] - cam_local[2]
 						};
 						TransformPoint(rel, forward, right, up, cam_pts[k]);
+						const Vertex &cv = k == 0 ? va : (k == 1 ? vb : vc);
+						cam_pts[k].uv[0] = cv.uv[0];
+						cam_pts[k].uv[1] = cv.uv[1];
 					}
 					// Entirely behind the camera?
 					if (cam_pts[0].p[2] < camera.near_z && cam_pts[1].p[2] < camera.near_z && cam_pts[2].p[2] < camera.near_z)
@@ -708,7 +729,8 @@ namespace pxwm
 					}
 					for (int k = 1; k + 1 < count; ++k)
 					{
-						RasterizeTriangle(poly[0], poly[k], poly[k + 1], shaded, camera, target, zbuf, target.stats, focal, pixel_writes);
+						RasterizeTriangle(poly[0], poly[k], poly[k + 1], shaded, base_rgb, shaded, lightmap,
+							camera, target, zbuf, target.stats, focal, pixel_writes);
 					}
 					if (!cell_touched.empty() && cell)
 					{
