@@ -114,6 +114,9 @@ static void Mod_UnloadTextures( model_t *mod )
 	case mod_brush:
 		Mod_BrushUnloadTextures( mod );
 		break;
+	case mod_pxwm:
+		// PXWM owns renderer-side resources and has no BSP texture table here.
+		break;
 	case mod_sprite:
 		break;
 	case mod_bad:
@@ -141,6 +144,7 @@ static qboolean Mod_ProcessRenderData( model_t *mod, qboolean create, const byte
 	{
 	case mod_studio:
 	case mod_brush:
+	case mod_pxwm:
 		loaded = true;
 		break;
 	case mod_sprite:

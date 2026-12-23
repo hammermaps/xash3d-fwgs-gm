@@ -149,11 +149,21 @@ void SDLash_Init( void )
 	SDLash_InitHaptic();
 }
 
+extern qboolean SNDDMA_AudioAbandoned( void );
+
 void SDLash_Shutdown( void )
 {
 	SDLash_ShutdownHaptic();
 	SDLash_ShutdownSensors();
 	SDLash_FreeCursors();
 
-	SDL_Quit();
+	if( SNDDMA_AudioAbandoned( ))
+	{
+		// Do not let SDL_Quit touch the abandoned audio subsystem/thread.
+		SDL_QuitSubSystem( SDL_INIT_VIDEO | SDL_INIT_EVENTS );
+	}
+	else
+	{
+		SDL_Quit();
+	}
 }

@@ -27,6 +27,9 @@ namespace BspExtData
 	constexpr uint32_t HeaderSize = 24;
 	constexpr uint32_t EntrySize = 24;
 	constexpr uint32_t HdrLightmaps = FourCC('H', 'L', 'M', 'P');
+	constexpr uint32_t MapFormatChunk = FourCC('P', 'X', 'M', 'F');
+	constexpr uint32_t MapFormatVersion = 1;
+	constexpr uint32_t MapFlagPrimeXT = 1u << 0;
 	constexpr uint32_t HdrLegacyVersion = 1;
 	constexpr uint32_t HdrLegacyHeaderSize = 24;
 	constexpr uint32_t HdrVersion = 2;
@@ -186,6 +189,28 @@ namespace BspExtData
 	{
 		p[0] = uint8_t(value);
 		p[1] = uint8_t(value >> 8);
+	}
+
+	inline bool IsPrimeXTMap(const std::vector<ChunkView> &chunks)
+	{
+		const ChunkView *marker = nullptr;
+		for (const ChunkView &chunk : chunks)
+		{
+			if (chunk.type != MapFormatChunk)
+				continue;
+			if (marker)
+				return false;
+			marker = &chunk;
+		}
+		if (!marker || marker->version != MapFormatVersion || marker->flags != 0 || marker->size != 4)
+			return false;
+		return (Read32(marker->data) & MapFlagPrimeXT) != 0;
+	}
+
+	inline bool IsPrimeXTMap(const uint8_t *data, size_t size)
+	{
+		std::vector<ChunkView> chunks;
+		return Parse(data, size, chunks) && IsPrimeXTMap(chunks);
 	}
 
 	struct HdrFace

@@ -735,11 +735,20 @@ static void SV_WaterLinks( const vec3_t origin, int *pCont, areanode_t *node )
 		mod = SV_ModelHandle( touch->v.modelindex );
 
 		// only brushes can have special contents
-		if( !mod || mod->type != mod_brush )
+		if( !mod || ( mod->type != mod_brush && mod->type != mod_pxwm ))
 			continue;
 
 		if( !BoundsIntersect( origin, origin, touch->v.absmin, touch->v.absmax ))
 			continue;
+
+		if( mod->type == mod_pxwm )
+		{
+			// PXWM water submodels have no BSP clipnodes; their world-space
+			// bounds were populated from the PXWM submodel metadata.
+			if( RankForContents( touch->v.skin ) > RankForContents( *pCont ))
+				*pCont = touch->v.skin;
+			continue;
+		}
 
 		// check water brushes accuracy
 		hull = SV_HullForBsp( touch, vec3_origin, vec3_origin, offset );

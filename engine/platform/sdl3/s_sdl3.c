@@ -26,6 +26,12 @@ so it can unlock and free the data block after it has been played.
 static SDL_AudioStream *out_stream;
 static SDL_AudioStream *in_stream;
 static char sdl_backend_name[32];
+static qboolean sdl_audio_abandoned;
+
+qboolean SNDDMA_AudioAbandoned( void )
+{
+	return sdl_audio_abandoned;
+}
 
 static void SDLash_OutputCallback( void *userdata, SDL_AudioStream *stream, int additional_amount, int len )
 {
@@ -177,15 +183,28 @@ Reset the sound device for exiting
 void SNDDMA_Shutdown( void )
 {
 	Con_Printf( "Shutting down audio.\n" );
-	snd.initialized = false;
 
 	if( out_stream )
 	{
-		SNDDMA_Activate( false );
+		if( snd.initialized )
+			SDL_PauseAudioStreamDevice( out_stream );
+
+		if( host.shutdown_issued )
+		{
+			// SDL3/PulseAudio can deadlock while destroying the audio stream
+			// and joining the audio thread on process exit. Leave the paused
+			// stream to OS teardown instead.
+			sdl_audio_abandoned = true;
+			out_stream = NULL;
+			snd.initialized = false;
+			return;
+		}
+
 		SDL_DestroyAudioStream( out_stream );
 		out_stream = NULL;
 	}
 
+	snd.initialized = false;
 	SDL_QuitSubSystem( SDL_INIT_AUDIO );
 
 	if( snd.buffer )

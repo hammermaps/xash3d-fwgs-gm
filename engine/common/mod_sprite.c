@@ -39,7 +39,7 @@ le_struct_begin( dsprite_hl_swap )
 	le_struct_field( dsprite_hl_t, boundingradius )
 	le_struct_array( dsprite_hl_t, bounds, 2 )
 	le_struct_field( dsprite_hl_t, numframes )
-	le_struct_field( dsprite_hl_t, facetype )
+	le_struct_field( dsprite_hl_t, beamlength )
 	le_struct_field( dsprite_hl_t, synctype )
 le_struct_end();
 
@@ -284,8 +284,21 @@ void Mod_LoadSpriteModel( model_t *mod, void *buffer, size_t buffersize, qboolea
 		psprite->type = pinhl->type;
 		psprite->texFormat = pinhl->texFormat;
 		psprite->numframes = mod->numframes = pinhl->numframes;
-		psprite->facecull = pinhl->facetype;
-		psprite->radius = pinhl->boundingradius;
+		// The standard Half-Life v2 header stores a float beam length here.
+		// Older Xash3D files wrote integer facetype values (0 or 1) into the same
+		// field, which are subnormal floats. Detect that legacy marker explicitly.
+		union { float f; uint32_t u; } beamField;
+		beamField.f = pinhl->beamlength;
+		psprite->facecull = beamField.u == SPR_CULL_NONE ? SPR_CULL_NONE : SPR_CULL_FRONT;
+		{
+			const float radius = pinhl->boundingradius;
+			if( IS_NAN( radius ) || radius < 0.0f )
+				psprite->radius = 0;
+			else if( radius >= (float)INT_MAX )
+				psprite->radius = INT_MAX;
+			else
+				psprite->radius = (int)floorf( radius );
+		}
 		psprite->synctype = pinhl->synctype;
 
 		mod->maxs[0] = mod->maxs[1] = pinhl->bounds[0] * 0.5f;

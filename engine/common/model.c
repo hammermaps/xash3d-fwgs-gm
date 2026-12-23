@@ -146,7 +146,7 @@ void Mod_FreeModel( model_t *mod )
 	if( !mod || mod->needload == NL_UNREFERENCED )
 		return;
 
-	if( mod->type != mod_brush || mod->name[0] != '*' )
+	if(( mod->type != mod_brush && mod->type != mod_pxwm ) || mod->name[0] != '*')
 	{
 		Mod_FreeUserData( mod );
 		Mem_FreePool( &mod->mempool );
@@ -295,15 +295,13 @@ model_t *Mod_FindName( const char *filename, qboolean trackCRC )
 ==================
 Mod_LoadPxwmModel
 
-Minimal dedicated-server metadata loader for PXWM maps. Client rendering and
-local listen-server paths remain on the BSP30 loader until the PrimeXT client
-adapter lands.
+Metadata loader for PXWM maps. Renderer/geometry data is supplied by the
+PrimeXT client renderer adapter through Mod_ProcessRenderData; dedicated
+servers keep the lightweight metadata-only path.
 ==================
 */
-static void Mod_LoadPxwmModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded )
+static void Mod_LoadPxwmModelFromMeta( model_t *mod, const pxwm_meta_t *meta, qboolean *loaded )
 {
-	pxwm_meta_t	meta;
-	char		error[256];
 	char		poolname[MAX_VA_STRING];
 	mleaf_t		*leaf;
 	dmodel_t	*submodel;
@@ -312,28 +310,22 @@ static void Mod_LoadPxwmModel( model_t *mod, void *buffer, size_t buffersize, qb
 
 	if( loaded ) *loaded = false;
 
-	if( !PXWM_MetaLoad( (const unsigned char *)buffer, buffersize, &meta, error, sizeof( error )))
-	{
-		Con_Printf( S_ERROR "PXWM load failed: %s\n", error );
-		return;
-	}
-
 	Q_snprintf( poolname, sizeof( poolname ), "^2%s^7", mod->name );
 	mod->mempool = Mem_AllocPool( poolname );
 	mod->type = mod_pxwm;
 
 	for( a = 0; a < 3; ++a )
 	{
-		mod->mins[a] = (float)meta.world_min[a];
-		mod->maxs[a] = (float)meta.world_max[a];
+		mod->mins[a] = (float)meta->world_min[a];
+		mod->maxs[a] = (float)meta->world_max[a];
 	}
 	mod->radius = sqrtf( ( mod->maxs[0] - mod->mins[0] ) * ( mod->maxs[0] - mod->mins[0] )
 		+ ( mod->maxs[1] - mod->mins[1] ) * ( mod->maxs[1] - mod->mins[1] )
 		+ ( mod->maxs[2] - mod->mins[2] ) * ( mod->maxs[2] - mod->mins[2] )) * 0.5f;
 
-	entlen = strlen( meta.entities ) + 1;
+	entlen = strlen( meta->entities ) + 1;
 	mod->entities = Mem_Malloc( mod->mempool, entlen );
-	memcpy( mod->entities, meta.entities, entlen );
+	memcpy( mod->entities, meta->entities, entlen );
 
 	// A single empty leaf keeps engine visibility/entity-link helpers valid;
 	// PXWM collision and rendering are supplied by the PrimeXT adapters.
@@ -341,27 +333,167 @@ static void Mod_LoadPxwmModel( model_t *mod, void *buffer, size_t buffersize, qb
 	leaf->contents = CONTENTS_EMPTY;
 	leaf->cluster = -1;
 	mod->leafs = leaf;
-	mod->numleafs = 1;
+	// PXWM has no BSP leaf list; the single leaf exists only as the point
+	// contents root. numleafs=0 keeps R_MarkWorldVisibleFaces from walking
+	// leafs[1..numleafs] on a metadata-only model.
+	mod->numleafs = 0;
 	mod->nodes = (mnode_t *)leaf;
 
-	submodel = Mem_Calloc( mod->mempool, sizeof( *submodel ));
+	// Inline brush submodel slot count must include every *N referenced by
+	// the entity lump, otherwise SV init does not precache them.
+	uint32_t numsubmodels = 1;
+	for( uint32_t i = 0; i < meta->submodel_count; ++i )
+	{
+		const char *name = meta->submodels[i].name;
+		int index = 0;
+		if( !name || name[0] != '*' )
+			continue;
+		for( name++; *name >= '0' && *name <= '9'; ++name )
+			index = index * 10 + ( *name - '0' );
+		if( index >= 1 && (uint32_t)( index + 1 ) > numsubmodels )
+			numsubmodels = (uint32_t)( index + 1 );
+	}
+
+	submodel = Mem_Calloc( mod->mempool, numsubmodels * sizeof( *submodel ));
 	for( a = 0; a < 3; ++a )
 	{
-		submodel->mins[a] = mod->mins[a];
-		submodel->maxs[a] = mod->maxs[a];
+		submodel[0].mins[a] = mod->mins[a];
+		submodel[0].maxs[a] = mod->maxs[a];
 	}
-	submodel->headnode[0] = 0;
+	submodel[0].headnode[0] = 0;
 	mod->submodels = submodel;
-	mod->numsubmodels = 1;
+	mod->numsubmodels = numsubmodels;
 	mod->firstmodelsurface = 0;
 	mod->nummodelsurfaces = 0;
 
 
+	// Recreate inline brush submodels (*1, *2, ...) from PXWM entity-owned
+	// geometry bounds. They share the lightweight box-hull path with the
+	// PXWM world model; rendering/collision data is provided by the adapters.
+	for( uint32_t i = 0; i < meta->submodel_count; ++i )
+	{
+		const pxwm_meta_submodel_t *sm = &meta->submodels[i];
+		model_t *submod;
+
+		if( !sm->name || sm->name[0] != '*' )
+			continue;
+		submod = Mod_FindName( sm->name, true );
+		if( !submod )
+			continue;
+		memset( submod, 0, sizeof( *submod ));
+		Q_strncpy( submod->name, sm->name, sizeof( submod->name ));
+		submod->type = mod_pxwm;
+		submod->needload = NL_PRESENT;
+		for( a = 0; a < 3; ++a )
+		{
+			submod->mins[a] = (float)sm->mins[a];
+			submod->maxs[a] = (float)sm->maxs[a];
+		}
+		submod->radius = sqrtf( ( submod->maxs[0] - submod->mins[0] ) * ( submod->maxs[0] - submod->mins[0] )
+			+ ( submod->maxs[1] - submod->mins[1] ) * ( submod->maxs[1] - submod->mins[1] )
+			+ ( submod->maxs[2] - submod->mins[2] ) * ( submod->maxs[2] - submod->mins[2] )) * 0.5f;
+		{
+			const char *name = sm->name + 1;
+			int index = 0;
+			while( *name >= '0' && *name <= '9' )
+				index = index * 10 + ( *name++ - '0' );
+			if( index > 0 && (uint32_t)( index ) < mod->numsubmodels )
+			{
+				for( a = 0; a < 3; ++a )
+				{
+					mod->submodels[index].mins[a] = (float)sm->mins[a];
+					mod->submodels[index].maxs[a] = (float)sm->maxs[a];
+				}
+				mod->submodels[index].headnode[0] = 0;
+			}
+		}
+	}
+
 	Con_Reportf( "PXWM model %s: %u cells, %u entities, %u materials, cell_size=%u\n",
-		mod->name, meta.cell_count, meta.entity_count, meta.material_count, meta.cell_size );
+		mod->name, meta->cell_count, meta->entity_count, meta->material_count, meta->cell_size );
 	if( world.loading ) Mod_SetWorldModel( mod );
-	PXWM_MetaFree( &meta );
 	if( loaded ) *loaded = true;
+}
+
+typedef struct
+{
+	file_t *file;
+	fs_offset_t length;
+} mod_pxwm_stream_t;
+
+static int Mod_PxwmStreamRead( void *userdata, uint64_t offset, void *out, size_t size )
+{
+	mod_pxwm_stream_t *ctx = (mod_pxwm_stream_t *)userdata;
+	if( offset > (uint64_t)ctx->length || size > (uint64_t)ctx->length - offset )
+		return 0;
+	if( FS_Seek( ctx->file, (fs_offset_t)offset, SEEK_SET ) < 0 )
+		return 0;
+	return FS_Read( ctx->file, out, (fs_offset_t)size ) == (fs_offset_t)size;
+}
+
+/*
+==================
+Mod_LoadPxwmModel
+
+Metadata loader for PXWM maps loaded from an in-memory buffer.
+==================
+*/
+static void Mod_LoadPxwmModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded )
+{
+	pxwm_meta_t	meta;
+	char		error[256];
+
+	if( loaded ) *loaded = false;
+	if( !PXWM_MetaLoad( (const unsigned char *)buffer, buffersize, &meta, error, sizeof( error )))
+	{
+		Con_Printf( S_ERROR "PXWM load failed: %s\n", error );
+		return;
+	}
+	Mod_LoadPxwmModelFromMeta( mod, &meta, loaded );
+	PXWM_MetaFree( &meta );
+}
+
+/*
+==================
+Mod_LoadPxwmModelStream
+
+Loads only the PXWM metadata chunks from an open engine file instead of
+allocating the complete map buffer. The renderer/server adapters continue to
+load geometry/collision lazily through their own PXWM paths.
+==================
+*/
+static qboolean Mod_LoadPxwmModelStream( model_t *mod, file_t *file, qboolean *loaded )
+{
+	pxwm_meta_t	meta;
+	char		error[256];
+	mod_pxwm_stream_t stream;
+
+	if( loaded ) *loaded = false;
+	stream.file = file;
+	stream.length = FS_FileLength( file );
+	if( stream.length <= 0
+		|| !PXWM_MetaLoadStream( Mod_PxwmStreamRead, &stream, (uint64_t)stream.length, &meta, error, sizeof( error )))
+	{
+		Con_Printf( S_ERROR "PXWM load failed: %s\n", stream.length <= 0 ? "empty PXWM file" : error );
+		return false;
+	}
+	Mod_LoadPxwmModelFromMeta( mod, &meta, loaded );
+	PXWM_MetaFree( &meta );
+	return loaded && *loaded;
+}
+
+/* Returns an open file if name starts with a valid PXWM magic, otherwise NULL. */
+static file_t *Mod_ProbePxwmFile( const char *name )
+{
+	file_t *f = FS_Open( name, "rb", false );
+	byte magic[4];
+
+	if( !f ) return NULL;
+	if( FS_Read( f, magic, sizeof( magic )) == (fs_offset_t)sizeof( magic )
+		&& memcmp( magic, "PXWM", 4 ) == 0 )
+		return f;
+	FS_Close( f );
+	return NULL;
 }
 
 /*
@@ -376,6 +508,8 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 	char		tempname[MAX_QPATH];
 	fs_offset_t		length = 0;
 	qboolean		loaded, loaded2 = false;
+	qboolean		pxwm_stream = false;
+	byte		*buf = NULL;
 
 	if( !mod )
 	{
@@ -400,7 +534,34 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 	Q_strncpy( tempname, mod->name, sizeof( tempname ));
 	COM_FixSlashes( tempname );
 
-	byte *buf = FS_LoadFile( tempname, &length, false );
+	// Stream PXWM metadata directly from the engine file without allocating
+	// the complete map buffer. Only do this when the requested name already
+	// has the native .pxwm extension; maps/<name>.bsp must keep priority over a
+	// sibling maps/<name>.pxwm (the .pxwm fallback below is used only when the
+	// .bsp file is absent).
+	file_t *pxwm_file = NULL;
+	if( Q_strlen( tempname ) > 5
+		&& !Q_stricmp( tempname + Q_strlen( tempname ) - 5, ".pxwm" ))
+	{
+		pxwm_file = Mod_ProbePxwmFile( tempname );
+	}
+	if( pxwm_file )
+	{
+		Con_Reportf( "loading %s\n", mod->name );
+		mod->needload = NL_PRESENT;
+		mod->type = mod_bad;
+		if( !Mod_LoadPxwmModelStream( mod, pxwm_file, &loaded ))
+		{
+			FS_Close( pxwm_file );
+			if( crash ) Host_Error( "Could not load model %s\n", tempname );
+			return NULL;
+		}
+		FS_Close( pxwm_file );
+		pxwm_stream = true;
+		goto after_load;
+	}
+
+	buf = FS_LoadFile( tempname, &length, false );
 
 	// Optional PXWM maps use the same maps/<name>.bsp lookup path; if the BSP
 	// is absent, try the native .pxwm extension before reporting failure.
@@ -466,17 +627,6 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 					Con_Printf( S_ERROR "%s is an invalid PXWM map: %s\n", tempname, PXWM_ProbeErrorString( probe ));
 				return NULL;
 			}
-			if( !Host_IsDedicated( ))
-			{
-				Mem_Free( buf );
-				if( crash )
-					Host_Error( "%s is a PXWM %u.%u map (%u chunks); the PrimeXT client PXWM renderer is not implemented yet (dedicated server path only)\n",
-						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
-				else
-					Con_Printf( S_ERROR "%s is a PXWM %u.%u map (%u chunks); the PrimeXT client PXWM renderer is not implemented yet (dedicated server path only)\n",
-						tempname, (unsigned)info.version_major, (unsigned)info.version_minor, (unsigned)info.chunk_count );
-				return NULL;
-			}
 			Mod_LoadPxwmModel( mod, buf, (size_t)length, &loaded );
 			break;
 		}
@@ -486,6 +636,7 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 		return NULL;
 	}
 
+after_load:
 	if( loaded )
 	{
 		if( world.loading )
@@ -529,7 +680,7 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 	model_info_t *p = &mod_crcinfo[mod - mod_known];
 	mod->needload = NL_PRESENT;
 
-	if( FBitSet( p->flags, FCRC_SHOULD_CHECKSUM ))
+	if( buf && length > 0 && FBitSet( p->flags, FCRC_SHOULD_CHECKSUM ))
 	{
 		uint32_t currentCRC;
 
@@ -548,7 +699,8 @@ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
 			p->initialCRC = currentCRC;
 		}
 	}
-	Mem_Free( buf );
+	if( buf ) Mem_Free( buf );
+	(void)pxwm_stream;
 
 	return mod;
 }

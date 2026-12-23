@@ -25,6 +25,7 @@ static int TestNoInit( void )
 	if( !g_fs.IsArchiveExtensionSupported( "pk3", 0 )) return 0;
 	if( !g_fs.IsArchiveExtensionSupported( "wad", 0 )) return 0;
 	if( !g_fs.IsArchiveExtensionSupported( "pak", 0 )) return 0;
+	if( !g_fs.IsArchiveExtensionSupported( "pxpak", 0 )) return 0;
 	if( !g_fs.IsArchiveExtensionSupported( "pk3dir", 0 )) return 0;
 
 	if( !g_fs.IsArchiveExtensionSupported( "pk3", IAES_ONLY_REAL_ARCHIVES )) return 0;

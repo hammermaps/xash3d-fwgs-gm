@@ -693,6 +693,19 @@ int PM_PointContents( playermove_t *pmove, const vec3_t p )
 		// only brushes can have special contents
 		if( !pe->model ) continue;
 
+		if( pe->model->type == mod_pxwm )
+		{
+			// PXWM brush-entity submodels carry world-space bounds only.
+			if( p[0] >= pe->model->mins[0] + pe->origin[0] && p[0] <= pe->model->maxs[0] + pe->origin[0]
+				&& p[1] >= pe->model->mins[1] + pe->origin[1] && p[1] <= pe->model->maxs[1] + pe->origin[1]
+				&& p[2] >= pe->model->mins[2] + pe->origin[2] && p[2] <= pe->model->maxs[2] + pe->origin[2] )
+			{
+				if( RankForContents( pe->skin ) > RankForContents( contents ))
+					contents = pe->skin;
+			}
+			continue;
+		}
+
 		// check water brushes accuracy
 		hull_t *hull = &pe->model->hulls[0];
 		vec3_t test;

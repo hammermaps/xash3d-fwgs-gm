@@ -55,6 +55,13 @@ static const fs_archive_t g_archives[] =
 		.real_archive = true,
 		.allow_exec = true,
 	}, {
+		.ext = "pxpak",
+		.type = SEARCHPATH_PXPAK,
+		.pfnAddArchive_Fullpath = FS_AddPxPak_Fullpath,
+		.load_wads = true,
+		.real_archive = true,
+		.allow_exec = true,
+	}, {
 		.ext = "pk3",
 		.type = SEARCHPATH_ZIP,
 		.pfnAddArchive_Fullpath = FS_AddZip_Fullpath,

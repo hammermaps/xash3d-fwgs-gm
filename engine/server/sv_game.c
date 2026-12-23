@@ -822,6 +822,22 @@ void SV_WriteEntityPatch( const char *filename )
 	FS_Close( f );
 }
 
+typedef struct
+{
+	file_t *file;
+	fs_offset_t length;
+} sv_pxwm_stream_t;
+
+static int SV_PxwmStreamRead( void *userdata, uint64_t offset, void *out, size_t size )
+{
+	sv_pxwm_stream_t *ctx = (sv_pxwm_stream_t *)userdata;
+	if( offset > (uint64_t)ctx->length || size > (uint64_t)ctx->length - offset )
+		return 0;
+	if( FS_Seek( ctx->file, (fs_offset_t)offset, SEEK_SET ) < 0 )
+		return 0;
+	return FS_Read( ctx->file, out, (fs_offset_t)size ) == (fs_offset_t)size;
+}
+
 /*
 ==============
 SV_ReadEntityScript
@@ -847,24 +863,37 @@ static char *SV_ReadEntityScript( const char *filename, int *flags )
 	f = FS_Open( bspfilename, "rb", false );
 	if( !f )
 	{
-		// Native PXWM map fallback for dedicated-server validation.
+		// Native PXWM map fallback for dedicated-server validation. Read only
+		// metadata chunks through the streaming reader instead of loading the
+		// complete world file for a second time.
 		string pxwmfilename;
-		fs_offset_t pxwmlen = 0;
-		byte *pxwmbuf;
+		file_t *pxwmfile;
+		byte magic[4];
 		Q_snprintf( pxwmfilename, sizeof( pxwmfilename ), "maps/%s.pxwm", filename );
-		pxwmbuf = FS_LoadFile( pxwmfilename, &pxwmlen, false );
-		if( pxwmbuf && pxwmlen >= 4 && memcmp( pxwmbuf, "PXWM", 4 ) == 0 )
+		pxwmfile = FS_Open( pxwmfilename, "rb", false );
+		if( !pxwmfile )
+			return NULL;
+		if( FS_Read( pxwmfile, magic, sizeof( magic )) != (fs_offset_t)sizeof( magic )
+			|| memcmp( magic, "PXWM", 4 ) != 0 )
+		{
+			FS_Close( pxwmfile );
+			return NULL;
+		}
 		{
 			pxwm_meta_t meta;
 			char error[256];
+			sv_pxwm_stream_t stream;
 			SetBits( *flags, MAP_IS_EXIST );
-			if( !PXWM_MetaLoad( pxwmbuf, (size_t)pxwmlen, &meta, error, sizeof( error )))
+			stream.file = pxwmfile;
+			stream.length = FS_FileLength( pxwmfile );
+			if( stream.length <= 0
+				|| !PXWM_MetaLoadStream( SV_PxwmStreamRead, &stream, (uint64_t)stream.length, &meta, error, sizeof( error )))
 			{
 				SetBits( *flags, MAP_INVALID_VERSION );
-				Mem_Free( pxwmbuf );
+				FS_Close( pxwmfile );
 				return NULL;
 			}
-			Mem_Free( pxwmbuf );
+			FS_Close( pxwmfile );
 			{
 				size_t len = strlen( meta.entities );
 				ents = (char *)Z_Calloc( len + 1 );
@@ -873,8 +902,6 @@ static char *SV_ReadEntityScript( const char *filename, int *flags )
 			PXWM_MetaFree( &meta );
 			return ents;
 		}
-		if( pxwmbuf ) Mem_Free( pxwmbuf );
-		return NULL;
 	}
 
 	SetBits( *flags, MAP_IS_EXIST );
@@ -4266,6 +4293,10 @@ static byte *GAME_EXPORT pfnSetFatPVS( const float *org )
 	static byte fatpvs[(MAX_MAP_LEAFS+7)/8];
 	qboolean	fullvis = false, merge = false;
 
+	// PXWM has no BSP leaf/cluster table yet: force full entity visibility
+	if( sv.worldmodel->type == mod_pxwm )
+		return NULL;
+
 	if( !sv.worldmodel->visdata || sv_novis.value || !org || CL_DisableVisibility( ))
 		fullvis = true;
 
@@ -4288,6 +4319,9 @@ so we can't use a single PHS point
 static byte *GAME_EXPORT pfnSetFatPAS( const float *org )
 {
 	qboolean	fullvis = false, merge = false;
+
+	if( sv.worldmodel->type == mod_pxwm )
+		return NULL;
 
 	if( !sv.worldmodel->visdata || sv_novis.value || !org || CL_DisableVisibility( ))
 		fullvis = true;

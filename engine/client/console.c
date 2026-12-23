@@ -22,6 +22,12 @@ GNU General Public License for more details.
 #include "wadfile.h"
 #include "input.h"
 #include "utflib.h"
+#include "platform/platform.h"
+#if XASH_SDL == 2
+#include <SDL.h>
+#elif XASH_SDL == 3
+#include <SDL3/SDL.h>
+#endif
 
 static CVAR_DEFINE_AUTO( scr_conspeed, "600", FCVAR_ARCHIVE, "console moving speed" );
 static CVAR_DEFINE_AUTO( con_notifytime, "3", FCVAR_ARCHIVE, "notify time to live" );
@@ -2519,19 +2525,46 @@ Con_DrawVersion
 Used by menu
 ==================
 */
+static void Con_GetSDLVersionString( char *dest, size_t size )
+{
+#if XASH_SDL == 3
+	const int version = SDL_GetVersion( );
+	Q_snprintf( dest, size, "SDL %d.%d.%d", SDL_VERSIONNUM_MAJOR( version ), SDL_VERSIONNUM_MINOR( version ), SDL_VERSIONNUM_MICRO( version ));
+#elif XASH_SDL == 2
+	SDL_version version;
+	SDL_GetVersion( &version );
+	Q_snprintf( dest, size, "SDL %u.%u.%u", version.major, version.minor, version.patch );
+#else
+	Q_strncpy( dest, "SDL n/a", size );
+#endif
+}
+
+static void Con_GetModVersionString( char *dest, size_t size )
+{
+	if( GI && GI->version > 0.0f )
+		Q_snprintf( dest, size, "%s %g", GI->title[0] ? GI->title : "PrimeXT", GI->version );
+	else
+		Q_strncpy( dest, "PrimeXT", size );
+}
+
 void Con_DrawVersion( void )
 {
 	// draws the current build
 	byte	*color = g_color_table[7];
 	string	curbuild;
+	string	sdlversion, modversion;
 
 	if( !scr_drawversion.value )
 		return;
 
+	Con_GetSDLVersionString( sdlversion, sizeof( sdlversion ));
+	Con_GetModVersionString( modversion, sizeof( modversion ));
+
 	if( cls.key_dest == key_menu )
 	{
 		Q_snprintf( curbuild, sizeof( curbuild ),
-			"v%i/" XASH_VERSION " (%s-%s build %i)", PROTOCOL_VERSION, Q_buildos(), Q_buildarch(), Q_buildnum( ));
+			"v%i/" XASH_VERSION " | %s | %s (%s-%s build %i)",
+			PROTOCOL_VERSION, modversion, sdlversion, Q_buildos(), Q_buildarch(), Q_buildnum( ));
 	}
 	else
 	{
@@ -2548,7 +2581,8 @@ void Con_DrawVersion( void )
 			return;
 
 		Q_snprintf( curbuild, sizeof( curbuild ),
-			XASH_ENGINE_NAME " v%i/" XASH_VERSION " (%s-%s build %i)", PROTOCOL_VERSION, Q_buildos(), Q_buildarch(), Q_buildnum( ));
+			XASH_ENGINE_NAME " v%i/" XASH_VERSION " | %s | %s (%s-%s build %i)",
+			PROTOCOL_VERSION, modversion, sdlversion, Q_buildos(), Q_buildarch(), Q_buildnum( ));
 	}
 
 	int stringLen, charH = 0;

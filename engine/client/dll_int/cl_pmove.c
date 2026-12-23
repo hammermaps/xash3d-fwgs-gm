@@ -478,6 +478,11 @@ void CL_SetSolidEntities( void )
 	if( pe->model ) Q_strncpy( pe->name, pe->model->name, sizeof( pe->name ));
 	pe->takedamage = DAMAGE_YES;
 	pe->solid = SOLID_BSP;
+	if( pe->model && pe->model->type == mod_pxwm )
+	{
+		pe->solid = SOLID_CUSTOM;
+		pe->model = NULL;
+	}
 
 	// share to visents
 	clgame.pmove->visents[0] = clgame.pmove->physents[0];

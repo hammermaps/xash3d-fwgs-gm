@@ -71,6 +71,13 @@ uint32_t pxwm_world_collision_shape_count(const pxwm_world_t *world);
 int pxwm_world_collision_shape_info(const pxwm_world_t *world, uint32_t index, pxwm_collision_shape_t *out);
 int pxwm_world_cell_origin(const pxwm_world_t *world, uint64_t cell_id, double origin[3]);
 
+/* Returns 1 and writes the containing cell id (0 if outside/global), 0 on bad args. */
+int pxwm_world_point_cell(const pxwm_world_t *world, const double world_point[3], uint64_t *cell_id);
+
+/* Returns 1 if to_cell is visible from from_cell (VISI, conservative fallback
+ * returns 1 when no VISI entry exists for from_cell). */
+int pxwm_world_cell_visible(const pxwm_world_t *world, uint64_t from_cell, uint64_t to_cell);
+
 uint32_t pxwm_world_entity_count(const pxwm_world_t *world);
 int pxwm_world_entity_info(const pxwm_world_t *world, uint32_t index, const char **classname,
 	double origin[3], float angles[3], uint64_t *cell_id, uint64_t *id);

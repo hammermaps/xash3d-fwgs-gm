@@ -183,6 +183,62 @@ int pxwm_world_cell_origin(const pxwm_world_t *world, uint64_t cell_id, double o
 	return 0;
 }
 
+int pxwm_world_point_cell(const pxwm_world_t *world, const double world_point[3], uint64_t *cell_id)
+{
+	if (!world || !world_point || !cell_id)
+		return 0;
+	const pxwm::Cell *cell = nullptr;
+	if (!world->runtime.CellForPoint(world_point, &cell) || !cell)
+	{
+		*cell_id = 0;
+		return 1;
+	}
+	*cell_id = cell->id;
+	return 1;
+}
+
+int pxwm_world_cell_visible(const pxwm_world_t *world, uint64_t from_cell, uint64_t to_cell)
+{
+	if (!world)
+		return 1;
+	if (from_cell == 0 || to_cell == 0 || from_cell == to_cell)
+		return 1;
+	const pxwm::World &w = world->runtime.world();
+	const pxwm::CellVisibility *vis = nullptr;
+	for (const pxwm::CellVisibility &cv : w.visibility)
+	{
+		if (cv.cell_id == from_cell)
+		{
+			vis = &cv;
+			break;
+		}
+	}
+	if (!vis)
+		return 1; // no VISI entry: conservative all-visible fallback
+	const pxwm::Cell *target = nullptr;
+	for (const pxwm::Cell &cell : w.cells)
+	{
+		if (cell.id == to_cell)
+		{
+			target = &cell;
+			break;
+		}
+	}
+	if (!target)
+		return 1;
+	for (uint64_t id : vis->visible_cells)
+	{
+		if (id == to_cell)
+			return 1;
+		for (const pxwm::Cell &cell : w.cells)
+		{
+			if (cell.id == id && cell.origin[0] == target->origin[0] && cell.origin[1] == target->origin[1])
+				return 1; // VISI is horizontal; keep vertical layers of visible columns
+		}
+	}
+	return 0;
+}
+
 uint32_t pxwm_world_entity_count(const pxwm_world_t *world)
 {
 	if (!world)

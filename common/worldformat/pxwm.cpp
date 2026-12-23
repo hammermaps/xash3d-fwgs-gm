@@ -603,6 +603,31 @@ namespace pxwm
 			return true;
 		}
 
+		bool ParseCubemapsChunk(const std::vector<uint8_t> &payload, std::vector<Cubemap> &cubemaps, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || count > 4096 || count > r.Remaining() / 16)
+				return SetError(error, "invalid/truncated CUBE chunk count");
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				Cubemap c;
+				for (int a = 0; a < 3; ++a)
+				{
+					uint32_t v = 0;
+					if (!r.U32(v)) return SetError(error, "truncated CUBE origin");
+					c.origin[a] = int32_t(v);
+				}
+				if (!r.U32(c.size)) return SetError(error, "truncated CUBE size");
+				if (c.size > 2048)
+					return SetError(error, "CUBE size exceeds limit");
+				cubemaps.push_back(c);
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in CUBE chunk");
+			return true;
+		}
+
 		bool ParseAssetsChunk(const std::vector<uint8_t> &payload, std::vector<Asset> &assets,
 			const std::vector<std::string> &strings, std::string &error)
 		{
@@ -900,6 +925,7 @@ namespace pxwm
 		case kChunkVisibility:
 		case kChunkPatches:
 		case kChunkAssets:
+		case kChunkCubemaps:
 			return true;
 		default:
 			return false;
@@ -1013,6 +1039,17 @@ namespace pxwm
 				return SetError(error, "invalid or duplicate entity id");
 			if (!IsFinite3(ent.origin) || !IsFinite3f(ent.angles))
 				return SetError(error, "non-finite entity transform");
+			for (int a = 0; a < 3; ++a)
+			{
+				if (ent.origin[a] < -kNetworkRangeV1 || ent.origin[a] > kNetworkRangeV1)
+				{
+					char message[256];
+					std::snprintf(message, sizeof(message),
+						"entity origin outside PXWM V1 network range (+/-%.0f): id=%llu classname=%s axis=%d value=%.3f",
+						kNetworkRangeV1, (unsigned long long)ent.id, ent.classname.c_str(), a, ent.origin[a]);
+					return SetError(error, message);
+				}
+			}
 			if (ent.cell_id != kGlobalCellId && cell_map.find(ent.cell_id) == cell_map.end())
 				return SetError(error, "entity references unknown cell");
 			if (!ValidateString(ent.classname, error))
@@ -1499,6 +1536,10 @@ namespace pxwm
 				if (!ParseVisibilityChunk(c.payload, parsed.visibility, error))
 					return false;
 				break;
+			case kChunkCubemaps:
+				if (!ParseCubemapsChunk(c.payload, parsed.cubemaps, error))
+					return false;
+				break;
 			default:
 				break;
 			}
@@ -1675,6 +1716,17 @@ namespace pxwm
 				for (uint64_t nb : cell.neighbors) w.U64(nb);
 			}
 			addChunk(kChunkCells, kChunkFlagRequired, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		if (!world.cubemaps.empty())
+		{
+			ByteWriter w;
+			w.U32(uint32_t(world.cubemaps.size()));
+			for (const Cubemap &c : world.cubemaps)
+			{
+				for (int a = 0; a < 3; ++a) w.U32(uint32_t(c.origin[a]));
+				w.U32(c.size);
+			}
+			addChunk(kChunkCubemaps, 0, 1, 0, kGlobalCellId, std::move(w.data));
 		}
 		// Group meshes/colliders by cell id in deterministic order.
 		std::map<uint64_t, std::vector<const Mesh *>> meshes_by_cell;

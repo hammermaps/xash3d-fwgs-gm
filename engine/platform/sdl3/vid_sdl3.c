@@ -21,6 +21,7 @@ GNU General Public License for more details.
 #include "common.h"
 #include "wrect.h"
 #include <SDL3/SDL_system.h>
+#include <SDL3/SDL_vulkan.h>
 
 #if XASH_WIN32
 #include <windows.h>
@@ -173,8 +174,17 @@ static qboolean VID_CreateWindow( const int input_width, const int input_height,
 	SetBits( flags, SDL_WINDOW_HIGH_PIXEL_DENSITY );
 #endif // !XASH_WIN32
 
-	if( !glw_state.software )
+	switch( glw_state.context_type )
+	{
+	case REF_GL:
 		SetBits( flags, SDL_WINDOW_OPENGL );
+		break;
+	case REF_VULKAN:
+		SetBits( flags, SDL_WINDOW_VULKAN );
+		break;
+	default:
+		break;
+	}
 
 	if( vid_maximized.value )
 		SetBits( flags, SDL_WINDOW_MAXIMIZED );
@@ -224,7 +234,10 @@ static qboolean VID_CreateWindow( const int input_width, const int input_height,
 		// no-op
 	}
 
-	host.hWnd = VID_CreateWindowWithSafeGL( GI->title, &rect, flags );
+	if( glw_state.context_type == REF_VULKAN )
+		host.hWnd = SDL_CreateWindow( GI->title, rect.w, rect.h, flags );
+	else
+		host.hWnd = VID_CreateWindowWithSafeGL( GI->title, &rect, flags );
 
 	if( !host.hWnd )
 		return false;
@@ -252,7 +265,7 @@ static qboolean VID_CreateWindow( const int input_width, const int input_height,
 			Con_Printf( "SDL_Renderer %s initialized\n", SDL_GetRendererName( sw.renderer ));
 		}
 	}
-	else
+	else if( glw_state.context_type == REF_GL )
 	{
 		glw_state.context = SDL_GL_CreateContext( host.hWnd );
 
@@ -433,6 +446,9 @@ platform_orientation_t Platform_GetDisplayOrientation( void )
 
 void GL_UpdateSwapInterval( void )
 {
+	if( glw_state.context_type != REF_GL )
+		return;
+
 	if( FBitSet( gl_vsync.flags, FCVAR_CHANGED ))
 	{
 		ClearBits( gl_vsync.flags, FCVAR_CHANGED );
@@ -440,6 +456,44 @@ void GL_UpdateSwapInterval( void )
 		if( !SDL_GL_SetSwapInterval( gl_vsync.value ))
 			Con_PrintSDLError( "SDL_GL_SetSwapInterval" );
 	}
+}
+
+int XVK_GetInstanceExtensions( unsigned int count, const char **pNames )
+{
+	Uint32 num_extensions = 0;
+	const char * const *extensions = SDL_Vulkan_GetInstanceExtensions( &num_extensions );
+
+	if( !extensions )
+	{
+		Con_Reportf( S_ERROR "Couldn't get Vulkan extensions: %s\n", SDL_GetError( ));
+		return -1;
+	}
+
+	if( pNames )
+	{
+		for( Uint32 i = 0; i < num_extensions && i < count; i++ )
+			pNames[i] = extensions[i];
+	}
+
+	return (int)num_extensions;
+}
+
+void *XVK_GetVkGetInstanceProcAddr( void )
+{
+	return (void *)SDL_Vulkan_GetVkGetInstanceProcAddr( );
+}
+
+VkSurfaceKHR XVK_CreateSurface( VkInstance instance )
+{
+	VkSurfaceKHR surface = 0;
+
+	if( !SDL_Vulkan_CreateSurface( host.hWnd, instance, NULL, &surface ))
+	{
+		Con_Reportf( S_ERROR "Couldn't create Vulkan surface: %s\n", SDL_GetError( ));
+		return 0;
+	}
+
+	return surface;
 }
 
 qboolean R_Init_Video( ref_graphic_apis_t type )
@@ -453,10 +507,14 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 	if( Sys_CheckParm( "-egl" ))
 		Con_Printf( S_WARN "%s: -egl option is deprecated\n", __func__ );
 
+	glw_state.context_type = type;
+
 	switch( type )
 	{
 	case REF_SOFTWARE:
 		glw_state.software = true;
+		break;
+	case REF_VULKAN:
 		break;
 	case REF_GL:
 	{
@@ -486,6 +544,7 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 	{
 	case REF_SOFTWARE:
 	case REF_D3D:
+	case REF_VULKAN:
 		break;
 	case REF_GL:
 		ref.dllFuncs.GL_InitExtensions();

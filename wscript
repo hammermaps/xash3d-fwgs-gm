@@ -122,6 +122,7 @@ SUBDIRS = [
 	Subproject('ref/common',            lambda x: x.env.CLIENT),
 	Subproject('ref/gl',                lambda x: x.env.CLIENT and (x.env.GL or x.env.NANOGL or x.env.GLWES or x.env.GL4ES or x.env.GLES3COMPAT)),
 	Subproject('ref/soft',              lambda x: x.env.CLIENT and x.env.SOFT),
+	Subproject('ref/vk',                lambda x: x.env.CLIENT and x.env.VK),
 	Subproject('ref/null',              lambda x: x.env.CLIENT and x.env.NULL),
 	Subproject('3rdparty/bzip2',        lambda x: x.env.CLIENT and not x.env.HAVE_SYSTEM_BZ2),
 	Subproject('3rdparty/mpg123',       lambda x: x.env.CLIENT and not x.env.HAVE_SYSTEM_MPG123),
@@ -163,6 +164,7 @@ SUBDIRS = [
 REFDLLS = [
 	RefDll('soft', False, all_renderers = False),
 	RefDll('gl', True),
+	RefDll('vk', True),
 	RefDll('gles1', False, 'NANOGL'),
 	RefDll('gles2', False, 'GLWES'),
 	RefDll('gl4es', False),
@@ -371,6 +373,7 @@ def configure(conf):
 	elif conf.env.MAGX:
 		conf.options.SDL12            = True
 		conf.options.GL               = False
+		conf.options.VK               = False
 		conf.options.LOW_MEMORY       = 1
 		enforce_pic = False
 	elif conf.env.MSVC_WINE:
@@ -578,6 +581,8 @@ def configure(conf):
 
 	for refdll in REFDLLS:
 		refdll.register_env(conf.env, conf.options, conf.options.ALL_RENDERERS)
+
+	conf.define_cond( 'XASH_REF_VULKAN_ENABLED', conf.env.VK )
 
 	conf.env.GAMEDIR = conf.options.GAMEDIR
 	conf.define('XASH_GAMEDIR', conf.options.GAMEDIR)

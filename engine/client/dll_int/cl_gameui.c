@@ -20,6 +20,7 @@ GNU General Public License for more details.
 #include "input.h"
 #include "server.h" // !!svgame.hInstance
 #include "vid_common.h"
+#include "ref_common.h"
 
 static void 	UI_UpdateUserinfo( void );
 
@@ -1323,6 +1324,7 @@ static ui_extendedfuncs_t gExtendedfuncs =
 	pfnGetGameInfo,
 	pfnGetModInfo,
 	pfnIsCvarReadOnly,
+	R_GetRenderDevice,
 	pfnSetTextInputRect,
 	pfnSetTextInputBuffer,
 	pfnPIC_Bind,

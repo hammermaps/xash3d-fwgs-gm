@@ -36,6 +36,12 @@ static int sdl_dev;
 static SDL_AudioDeviceID in_dev = 0;
 static SDL_AudioFormat sdl_format;
 static char sdl_backend_name[32];
+static qboolean sdl_audio_abandoned;
+
+qboolean SNDDMA_AudioAbandoned( void )
+{
+	return sdl_audio_abandoned;
+}
 
 static void SDL_SoundCallback( void *userdata, Uint8 *stream, int len )
 {
@@ -213,15 +219,29 @@ Reset the sound device for exiting
 void SNDDMA_Shutdown( void )
 {
 	Con_Printf( "Shutting down audio.\n" );
-	snd.initialized = false;
 
 	if( sdl_dev )
 	{
-		SNDDMA_Activate( false );
+		if( snd.initialized )
+			SDL_PauseAudioDevice( sdl_dev, 1 );
+
+		if( host.shutdown_issued )
+		{
+			// SDL 2.30 can deadlock in SDL_CloseAudioDevice()/SDL_Quit()
+			// while joining the PulseAudio/ALSA audio thread
+			// (pa_threaded_mainloop_wait). On process exit leave the paused
+			// device and audio thread to OS teardown instead.
+			sdl_audio_abandoned = true;
+			sdl_dev = 0;
+			snd.initialized = false;
+			return;
+		}
 
 		SDL_CloseAudioDevice( sdl_dev );
+		sdl_dev = 0;
 	}
 
+	snd.initialized = false;
 	SDL_QuitSubSystem( SDL_INIT_AUDIO );
 
 	if( snd.buffer )

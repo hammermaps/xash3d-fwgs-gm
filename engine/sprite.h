@@ -93,14 +93,14 @@ STATIC_CHECK_SIZEOF( dsprite_q1_t, 36, 36 );
 typedef struct
 {
 	int32_t		ident;		// LittleLong 'ISPR'
-	int32_t		version;		// current version 2
+	int32_t		version;	// current version 2
 	uint32_t	type;		// camera align, was angletype_t
 	uint32_t	texFormat;	// rendering mode, was drawtype_t
-	int32_t		boundingradius;	// quick face culling
-	int32_t		bounds[2];	// mins\maxs
+	float		boundingradius;	// quick face culling
+	int32_t		bounds[2];	// mins\\maxs
 	int32_t		numframes;	// including groups
-	uint32_t	facetype;		// cullface (Xash3D ext), was facetype_t
-	uint32_t	synctype;		// animation synctype, was synctype_t
+	float		beamlength;	// standard Half-Life field; legacy Xash facetype 1 is detected on load
+	uint32_t	synctype;	// animation synctype, was synctype_t
 } dsprite_hl_t;
 
 STATIC_CHECK_SIZEOF( dsprite_hl_t, 40, 40 );
@@ -231,14 +231,14 @@ typedef struct
 typedef struct
 {
 	int		ident;		// LittleLong 'ISPR'
-	int		version;		// current version 2
+	int		version;	// current version 2
 	angletype_t	type;		// camera align
 	drawtype_t	texFormat;	// rendering mode
-	int		boundingradius;	// quick face culling
-	int		bounds[2];	// mins\maxs
+	float		boundingradius;	// quick face culling
+	int		bounds[2];	// mins\\maxs
 	int		numframes;	// including groups
-	facetype_t	facetype;		// cullface (Xash3D ext)
-	synctype_t	synctype;		// animation synctype
+	float		beamlength;	// standard Half-Life field; legacy Xash facetype 1 is detected on load
+	synctype_t	synctype;	// animation synctype
 } dsprite_hl_t;
 
 typedef struct

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -22,6 +23,19 @@ namespace pxwm
 	constexpr uint64_t kGlobalCellId = UINT64_MAX;
 	constexpr uint32_t kDefaultCellSize = 4096;
 	constexpr int64_t kWorldLimitV1 = int64_t(1) << 20;
+	// Transitional V1 network limit: PROTOCOL_VERSION 49 carries entity origins as
+	// signed 16-bit integers in world units (ENGINE_WRITE_LARGE_COORD). Until the
+	// cell-local PXWM network path is negotiated, networked entities must stay in
+	// this range; static geometry and lighting data are not limited by it.
+	constexpr double kNetworkRangeV1 = 32767.0;
+
+	inline bool IsWithinNetworkRangeV1(const double origin[3]) noexcept
+	{
+		for (int a = 0; a < 3; ++a)
+			if (!std::isfinite(origin[a]) || origin[a] < -kNetworkRangeV1 || origin[a] > kNetworkRangeV1)
+				return false;
+		return true;
+	}
 	constexpr uint32_t kChunkAlignment = 16;
 	constexpr uint32_t kMaxChunkUncompressed = 256u * 1024u * 1024u;
 	constexpr uint32_t kMaxChunkCount = 1u << 20;
@@ -49,6 +63,7 @@ namespace pxwm
 		kChunkVisibility = FourCC('V', 'I', 'S', 'I'),
 		kChunkPatches = FourCC('P', 'A', 'T', 'C'),
 		kChunkAssets = FourCC('A', 'S', 'E', 'T'),
+		kChunkCubemaps = FourCC('C', 'U', 'B', 'E'),
 	};
 
 	enum ChunkFlags : uint16_t
@@ -267,6 +282,12 @@ namespace pxwm
 		std::vector<uint64_t> visible_cells;
 	};
 
+	struct Cubemap
+	{
+		int32_t origin[3] = { 0, 0, 0 };
+		uint32_t size = 256;
+	};
+
 	struct ChunkRecord
 	{
 		ChunkInfo info;
@@ -296,6 +317,7 @@ namespace pxwm
 		std::vector<LightmapPage> lightmap_pages; // optional LMAP LDR pages
 		std::vector<LightmapBinding> lightmap_bindings; // optional LMAP submesh bindings
 		std::vector<CellVisibility> visibility; // optional VISI chunk per-cell lists
+		std::vector<Cubemap> cubemaps; // optional CUBE reflection probes
 		std::vector<RawChunk> unknown_chunks; // unknown optional chunks preserved by tools
 		std::vector<ChunkRecord> source_chunks; // metadata of parsed file, not serialized directly
 	};

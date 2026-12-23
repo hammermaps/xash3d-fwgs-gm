@@ -99,6 +99,11 @@ static qboolean SV_CopyEdictToPhysEnt( physent_t *pe, edict_t *ed )
 	}
 
 	pe->solid = ed->v.solid;
+	if( NUM_FOR_EDICT( ed ) == 0 && mod->type == mod_pxwm )
+	{
+		pe->solid = SOLID_CUSTOM;
+		pe->model = NULL;
+	}
 	pe->rendermode = ed->v.rendermode;
 	pe->skin = ed->v.skin;
 	pe->frame = ed->v.frame;

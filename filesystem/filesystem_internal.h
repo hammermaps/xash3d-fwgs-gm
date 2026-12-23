@@ -37,6 +37,7 @@ typedef struct searchpath_s searchpath_t;
 typedef struct dir_s dir_t;
 typedef struct zip_s zip_t;
 typedef struct pack_s pack_t;
+typedef struct pxpak_s pxpak_t;
 typedef struct wfile_s wfile_t;
 typedef struct android_assets_s android_assets_t;
 
@@ -80,6 +81,7 @@ typedef enum searchpathtype_e
 {
 	SEARCHPATH_PLAIN = 0,
 	SEARCHPATH_PAK,
+	SEARCHPATH_PXPAK,
 	SEARCHPATH_WAD,
 	SEARCHPATH_ZIP,
 	SEARCHPATH_PK3DIR, // it's actually a plain directory but it must behave like a ZIP archive,
@@ -104,6 +106,7 @@ typedef struct searchpath_s
 	{
 		dir_t   *dir;
 		pack_t  *pack;
+		pxpak_t *pxpak;
 		wfile_t *wad;
 		zip_t   *zip;
 		android_assets_t *assets;
@@ -243,6 +246,7 @@ qboolean FS_FileCopy( file_t *pOutput, file_t *pInput, int fileSize );
 //
 qboolean FS_CheckForQuakePak( const char *pakfile, const char *files[], size_t num_files );
 searchpath_t *FS_AddPak_Fullpath( const char *pakfile, int flags );
+searchpath_t *FS_AddPxPak_Fullpath( const char *pakfile, int flags );
 
 //
 // wad.c
