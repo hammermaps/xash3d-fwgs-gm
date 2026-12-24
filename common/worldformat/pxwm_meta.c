@@ -447,6 +447,7 @@ typedef struct
 	meta_owner_bounds_t *items;
 	uint32_t count;
 	uint32_t cap;
+	uint32_t last; // index of the last hit
 } owner_bounds_list_t;
 
 static void free_owner_bounds( owner_bounds_list_t *list )
@@ -462,10 +463,16 @@ static meta_owner_bounds_t *find_or_add_owner_bounds( owner_bounds_list_t *list,
 	meta_owner_bounds_t *grown;
 	if( owner_id == 0 )
 		return NULL;
+	// called for each vertex, the owner rarely changes
+	if( list->last < list->count && list->items[list->last].owner_id == owner_id && list->items[list->last].used )
+		return &list->items[list->last];
 	for( i = 0; i < list->count; ++i )
 	{
 		if( list->items[i].owner_id == owner_id && list->items[i].used )
+		{
+			list->last = i;
 			return &list->items[i];
+		}
 	}
 	if( list->count == list->cap )
 	{
@@ -641,7 +648,45 @@ static int parse_coll_bounds( const unsigned char *payload, size_t size, uint64_
 	return 1;
 }
 
-static int find_entity_model_for_owner( const char *text, uint64_t owner_id, char *out, size_t out_size )
+typedef struct
+{
+	uint64_t owner_id;
+	uint32_t order;
+	char model[16]; // "*" and a 32-bit number
+} owner_model_t;
+
+typedef struct
+{
+	owner_model_t *items;
+	uint32_t count;
+	uint32_t cap;
+} owner_model_list_t;
+
+static int compare_owner_models( const void *pa, const void *pb )
+{
+	const owner_model_t *a = (const owner_model_t *)pa;
+	const owner_model_t *b = (const owner_model_t *)pb;
+	if( a->owner_id != b->owner_id )
+		return a->owner_id < b->owner_id ? -1 : 1;
+	return a->order < b->order ? -1 : a->order > b->order;
+}
+
+// the first entity with this id wins
+static const char *find_owner_model( const owner_model_list_t *list, uint64_t owner_id )
+{
+	uint32_t lo = 0, hi = list->count;
+	while( lo < hi )
+	{
+		const uint32_t mid = lo + ( hi - lo ) / 2u;
+		if( list->items[mid].owner_id < owner_id ) lo = mid + 1u;
+		else hi = mid;
+	}
+	return ( lo < list->count && list->items[lo].owner_id == owner_id ) ? list->items[lo].model : NULL;
+}
+
+// Collects the brush models of all entities in one pass. Large worlds have tens of
+// thousands of entities, reading the text again for each owner takes far too long.
+static int build_owner_models( const char *text, owner_model_list_t *list )
 {
 	const char *p = text ? text : "";
 	uint64_t id = 0;
@@ -662,10 +707,22 @@ static int find_entity_model_for_owner( const char *text, uint64_t owner_id, cha
 		}
 		if( *p == '}' )
 		{
-			if( in_block && id == owner_id && model[0] == '*' )
+			if( in_block && id != 0 && model[0] == '*' && strlen( model ) < sizeof( list->items->model ))
 			{
-				snprintf( out, out_size, "%s", model );
-				return 1;
+				owner_model_t *item;
+				if( list->count == list->cap )
+				{
+					const uint32_t new_cap = list->cap ? list->cap * 2u : 256u;
+					owner_model_t *grown = (owner_model_t *)realloc( list->items, (size_t)new_cap * sizeof( *grown ));
+					if( !grown )
+						return 0;
+					list->items = grown;
+					list->cap = new_cap;
+				}
+				item = &list->items[list->count];
+				item->owner_id = id;
+				item->order = list->count++;
+				strcpy( item->model, model );
 			}
 			in_block = 0;
 			++p;
@@ -698,7 +755,9 @@ static int find_entity_model_for_owner( const char *text, uint64_t owner_id, cha
 		}
 		++p;
 	}
-	return 0;
+	if( list->count )
+		qsort( list->items, list->count, sizeof( *list->items ), compare_owner_models );
+	return 1;
 }
 
 static int add_meta_submodel( pxwm_meta_t *meta, const char *name, uint64_t owner_id,
@@ -1088,7 +1147,8 @@ static int meta_load_source( const meta_source_t *src, const unsigned char *head
 	string_table_t strings = { NULL, 0 };
 	meta_cell_t *cells = NULL;
 	uint32_t cell_count_meta = 0;
-	owner_bounds_list_t owner_bounds = { NULL, 0, 0 };
+	owner_bounds_list_t owner_bounds = { NULL, 0, 0, 0 };
+	owner_model_list_t owner_models = { NULL, 0, 0 };
 	uint32_t i, chunk_count;
 	int saw_info = 0;
 
@@ -1310,7 +1370,7 @@ static int meta_load_source( const meta_source_t *src, const unsigned char *head
 	{
 		uint32_t n;
 		out->submodels = (pxwm_meta_submodel_t *)calloc( owner_bounds.count, sizeof( *out->submodels ));
-		if( !out->submodels )
+		if( !out->submodels || !build_owner_models( out->entities, &owner_models ))
 		{
 			set_error( error, error_size, "PXWM: out of memory" );
 			goto fail;
@@ -1318,13 +1378,12 @@ static int meta_load_source( const meta_source_t *src, const unsigned char *head
 		for( n = 0; n < owner_bounds.count; ++n )
 		{
 			meta_owner_bounds_t *b = &owner_bounds.items[n];
-			char model[128] = { 0 };
+			const char *model;
 			pxwm_meta_submodel_t *sub;
 			if( !b->used || b->mins[0] > b->maxs[0] || b->mins[1] > b->maxs[1] || b->mins[2] > b->maxs[2] )
 				continue;
-			if( !find_entity_model_for_owner( out->entities, b->owner_id, model, sizeof( model )))
-				continue;
-			if( model[0] != '*' || model[1] == '\0' )
+			model = find_owner_model( &owner_models, b->owner_id );
+			if( !model || model[1] == '\0' )
 				continue;
 			sub = &out->submodels[out->submodel_count++];
 			sub->owner_id = b->owner_id;
@@ -1349,12 +1408,14 @@ static int meta_load_source( const meta_source_t *src, const unsigned char *head
 		goto fail;
 	free( cells );
 	free_owner_bounds( &owner_bounds );
+	free( owner_models.items );
 	free_string_table( &strings );
 	return 1;
 
 fail:
 	free( cells );
 	free_owner_bounds( &owner_bounds );
+	free( owner_models.items );
 	free_string_table( &strings );
 	PXWM_MetaFree( out );
 	return 0;

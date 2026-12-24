@@ -582,6 +582,53 @@ static void Mod_LoadPxwmHulls( model_t *mod, const pxwm_meta_t *meta, hull_t (*h
 
 /*
 ==================
+Mod_ReadPxwmModelOrigins
+
+Mod_FindModelOrigin for all brush models in one pass, origins is indexed by the
+number behind the '*'. The first entity that uses a model wins.
+==================
+*/
+static void Mod_ReadPxwmModelOrigins( const char *entities, vec3_t *origins, uint32_t count )
+{
+	char	*pfile = (char *)entities;
+	string	keyname;
+	char	token[2048];
+	byte	*seen;
+
+	if( !pfile )
+		return;
+
+	seen = Mem_Calloc( host.mempool, count );
+	while(( pfile = COM_ParseFile( pfile, token, sizeof( token ))) != NULL && token[0] == '{' )
+	{
+		vec3_t	origin = { 0.0f, 0.0f, 0.0f };
+		uint32_t	index = 0;
+
+		while(( pfile = COM_ParseFile( pfile, token, sizeof( token ))) != NULL && token[0] != '}' )
+		{
+			Q_strncpy( keyname, token, sizeof( keyname ));
+			if(( pfile = COM_ParseFile( pfile, token, sizeof( token ))) == NULL )
+				break;
+
+			if( !Q_stricmp( keyname, "model" ) && token[0] == '*' )
+				index = (uint32_t)Q_atoi( token + 1 );
+			else if( !Q_stricmp( keyname, "origin" ))
+				Q_atov( origin, token, 3 );
+		}
+		if( !pfile )
+			break;
+
+		if( index > 0 && index < count && !seen[index] )
+		{
+			seen[index] = true;
+			VectorCopy( origin, origins[index] );
+		}
+	}
+	Mem_Free( seen );
+}
+
+/*
+==================
 Mod_LoadPxwmModel
 
 Metadata loader for PXWM maps. Renderer/geometry data is supplied by the
@@ -676,6 +723,9 @@ static void Mod_LoadPxwmModelFromMeta( model_t *mod, const pxwm_meta_t *meta, qb
 		mod->radius = RadiusFromBounds( mod->mins, mod->maxs );
 	}
 
+	vec3_t *origins = Mem_Calloc( mod->mempool, numsubmodels * sizeof( *origins ));
+	Mod_ReadPxwmModelOrigins( mod->entities, origins, numsubmodels );
+
 	// Recreate inline brush submodels (*1, *2, ...) from PXWM entity-owned
 	// geometry bounds. They share the lightweight box-hull path with the
 	// PXWM world model; rendering/collision data is provided by the adapters.
@@ -743,7 +793,7 @@ static void Mod_LoadPxwmModelFromMeta( model_t *mod, const pxwm_meta_t *meta, qb
 				submod->radius = RadiusFromBounds( submod->mins, submod->maxs );
 
 				// mark models that have origin brushes
-				Mod_FindModelOrigin( mod->entities, sm->name, origin );
+				VectorCopy( origins[index], origin );
 				VectorCopy( origin, mod->submodels[index].origin );
 				if( !VectorIsNull( origin ))
 					SetBits( submod->flags, MODEL_HAS_ORIGIN );
@@ -756,6 +806,8 @@ static void Mod_LoadPxwmModelFromMeta( model_t *mod, const pxwm_meta_t *meta, qb
 			}
 		}
 	}
+
+	Mem_Free( origins );
 
 	Con_Reportf( "PXWM model %s: %u cells, %u entities, %u materials, cell_size=%u\n",
 		mod->name, meta->cell_count, meta->entity_count, meta->material_count, meta->cell_size );
