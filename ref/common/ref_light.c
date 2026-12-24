@@ -35,6 +35,14 @@ void CL_RunLightStyles( lightstyle_t *ls )
 	if( !world )
 		return;
 
+	// evaluate local time, even if this renderer doesn't light the world itself:
+	// a client renderer reads it too and may have its own lightmaps (PXWM)
+	if( !gp_cl->paused && frametime <= 0.1f )
+	{
+		for( int i = 0; i < MAX_LIGHTSTYLES; i++ )
+			ls[i].time += frametime;
+	}
+
 	if( r_fullbright->value || !world->lightdata )
 	{
 		for( int i = 0; i < MAX_LIGHTSTYLES; i++ )
@@ -46,9 +54,6 @@ void CL_RunLightStyles( lightstyle_t *ls )
 	// 'm' is normal light, 'a' is no light, 'z' is double bright
 	for( int i = 0; i < MAX_LIGHTSTYLES; i++ )
 	{
-		if( !gp_cl->paused && frametime <= 0.1f )
-			ls[i].time += frametime; // evaluate local time
-
 		if( !ls[i].length )
 		{
 			g_lightstylevalue[i] = 256;
