@@ -122,6 +122,8 @@ typedef struct
 	vec3_t		prediction_error;
 	vec3_t		lastorigin;
 	int		lastground;
+	vec3_t		steperror;		// how far the last step moved the player beyond the prediction
+	double		steperror_time;
 	vec3_t		groundoffset;		// from the predicted to the drawn position on a moving entity
 
 	// interp info

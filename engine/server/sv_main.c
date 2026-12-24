@@ -114,7 +114,7 @@ static CVAR_DEFINE_AUTO( showtriggers, "0", FCVAR_LATCH|FCVAR_TEMPORARY, "debug 
 static CVAR_DEFINE_AUTO( sv_airmove, "1", FCVAR_SERVER, "obsolete, compatibility issues" );
 static CVAR_DEFINE_AUTO( sv_version, "", FCVAR_READ_ONLY, "engine version string" );
 CVAR_DEFINE_AUTO( hostname, "", FCVAR_PRINTABLEONLY, "name of current host" );
-static CVAR_DEFINE_AUTO( sv_fps, "0.0", 0, "set this cvar to decouple server framerate from client framerate" );
+static CVAR_DEFINE_AUTO( sv_fps, "-1", FCVAR_ARCHIVE, "simulation steps per second, 0 is one step per frame, -1 is 60 in single player and 0 in multiplayer" );
 
 // gore-related cvars
 static CVAR_DEFINE_AUTO( violence_hblood, "1", 0, "draw human blood" );
@@ -252,7 +252,7 @@ static void SV_CheckCmdTimes( void )
 	static double	lastreset = 0;
 	int		i;
 
-	if( sv_fps.value != 0.0f )
+	if( sv_fps.value > 0.0f )
 	{
 		if( sv_fps.value < MIN_FPS )
 			Cvar_SetValue( "sv_fps", MIN_FPS );
@@ -606,10 +606,15 @@ length of a simulation step, 0 if the server runs once per host frame
 */
 double SV_FixedFrameTime( void )
 {
-	if( sv_fps.value <= 0.0f )
+	double fps = sv_fps.value;
+
+	if( fps < 0.0 )
+		fps = svs.maxclients <= 1 ? 60.0 : 0.0;
+
+	if( fps == 0.0 )
 		return 0.0;
 
-	return 1.0 / Q_max( 1.0, (double)sv_fps.value - 0.01 ); // FP issues
+	return 1.0 / Q_max( 1.0, fps - 0.01 ); // FP issues
 }
 
 /*
@@ -621,7 +626,7 @@ time that has passed since the last simulation step
 */
 double SV_FrameTimeResidual( void )
 {
-	return sv_fps.value > 0.0f ? sv.time_residual : 0.0;
+	return SV_FixedFrameTime() > 0.0 ? sv.time_residual : 0.0;
 }
 
 /*
@@ -636,9 +641,10 @@ static qboolean SV_RunGameFrame( void )
 	if( !sv.simulating )
 		return true;
 
-	if( sv_fps.value > 0.0f )
+	const double fps = SV_FixedFrameTime();
+
+	if( fps > 0.0 )
 	{
-		double		fps = SV_FixedFrameTime();
 		int		numFrames = 0;
 
 		while( sv.time_residual >= fps )
@@ -714,10 +720,10 @@ void Host_ServerFrame( void )
 	// if server is not active, do nothing
 	if( !svs.initialized ) return;
 
-	if( sv_fps.value > 0.0f && ( sv.simulating || sv.state != ss_active ))
+	if( SV_FixedFrameTime() > 0.0 && ( sv.simulating || sv.state != ss_active ))
 		sv.time_residual += host.frametime;
 
-	if( sv_fps.value <= 0.0f )
+	if( SV_FixedFrameTime() <= 0.0 )
 	{
 		sv.frametime = host.frametime;
 		sv.time_residual = 0.0;

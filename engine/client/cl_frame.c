@@ -218,6 +218,13 @@ static void CL_UpdateGroundOffset( void )
 		Matrix3x4_VectorTransform( drawn, local, offset );
 		VectorSubtract( offset, cl.simorg, offset );
 	}
+	else if( cl.local.steperror_time == cl.mtime[0] && cl_serverframetime() > 0.0 )
+	{
+		// moved by the server in another way, for example on a rope
+		float frac = ( cl.time - CL_FixedFrameTime() - cl.mtime[1] ) / cl_serverframetime();
+		frac = 1.0f - bound( 0.0f, frac, 1.0f );
+		VectorScale( cl.local.steperror, -frac, offset );
+	}
 
 	// fade out what is left after a jump or a step to another entity
 	if( cl.local.onground != lastground )

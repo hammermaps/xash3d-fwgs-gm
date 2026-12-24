@@ -207,6 +207,15 @@ void CL_CheckPredictionError( void )
 	VectorSubtract( cl.frames[cmd].playerstate[cl.playernum].origin, cl.local.predicted_origins[frame], delta );
 	dist = VectorLength( delta );
 
+	// this is called twice per message, the error is gone in the second call
+	if( cl.local.steperror_time != cl.mtime[0] )
+	{
+		cl.local.steperror_time = cl.mtime[0];
+		if( dist > MAX_PREDICTION_ERROR )
+			VectorClear( cl.local.steperror );
+		else VectorCopy( delta, cl.local.steperror );
+	}
+
 	// save the prediction error for interpolation
 	if( dist > MAX_PREDICTION_ERROR )
 	{
