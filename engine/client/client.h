@@ -122,6 +122,7 @@ typedef struct
 	vec3_t		prediction_error;
 	vec3_t		lastorigin;
 	int		lastground;
+	vec3_t		groundoffset;		// from the predicted to the drawn position on a moving entity
 
 	// interp info
 	float		interp_amount;
@@ -829,6 +830,7 @@ static inline int CL_GetProtocolVersion( connprotocol_t proto )
 qboolean CL_PrecacheResources( void );
 void CL_SetupOverviewParams( void );
 void CL_UpdateFrameLerp( void );
+double CL_FixedFrameTime( void );
 int CL_IsDevOverviewMode( void );
 void CL_SignonReply( connprotocol_t proto );
 void CL_ClearState( void );

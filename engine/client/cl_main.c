@@ -611,7 +611,7 @@ static void CL_ApplyAddAngle( void )
 	float		addangletotal = 0.0f;
 	float		amove, frac = 0.0f;
 
-	CL_FindInterpolatedAddAngle( cl.time, &frac, &prev, &next );
+	CL_FindInterpolatedAddAngle( cl.time - CL_FixedFrameTime(), &frac, &prev, &next );
 
 	if( prev && next )
 		addangletotal = prev->total + frac * ( next->total - prev->total );

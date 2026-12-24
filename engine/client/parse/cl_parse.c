@@ -136,7 +136,20 @@ void CL_ParseServerTime( sizebuf_t *msg, connprotocol_t proto )
 		return; // don't mess the time
 
 	if( cl.maxclients == 1 )
+	{
 		cl.time = cl.mtime[0];
+
+		// the server is behind by the time that has passed since its last step
+		if( CL_FixedFrameTime() > 0.0 )
+		{
+			cl.time += SV_FrameTimeResidual();
+			cl.timedelta = 0.0;
+
+			if( cl.oldtime > cl.time )
+				cl.oldtime = cl.time;
+			return;
+		}
+	}
 
 	double dt = cl.time - cl.mtime[0];
 

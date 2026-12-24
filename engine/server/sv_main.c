@@ -599,6 +599,33 @@ static qboolean SV_IsSimulating( void )
 
 /*
 =================
+SV_FixedFrameTime
+
+length of a simulation step, 0 if the server runs once per host frame
+=================
+*/
+double SV_FixedFrameTime( void )
+{
+	if( sv_fps.value <= 0.0f )
+		return 0.0;
+
+	return 1.0 / Q_max( 1.0, (double)sv_fps.value - 0.01 ); // FP issues
+}
+
+/*
+=================
+SV_FrameTimeResidual
+
+time that has passed since the last simulation step
+=================
+*/
+double SV_FrameTimeResidual( void )
+{
+	return sv_fps.value > 0.0f ? sv.time_residual : 0.0;
+}
+
+/*
+=================
 SV_RunGameFrame
 =================
 */
@@ -609,14 +636,15 @@ static qboolean SV_RunGameFrame( void )
 	if( !sv.simulating )
 		return true;
 
-	if( sv_fps.value != 0.0f )
+	if( sv_fps.value > 0.0f )
 	{
-		double		fps = (1.0 / (double)( sv_fps.value - 0.01f )); // FP issues
+		double		fps = SV_FixedFrameTime();
 		int		numFrames = 0;
 
 		while( sv.time_residual >= fps )
 		{
 			sv.frametime = fps;
+			svgame.globals->frametime = fps;
 
 			SV_Physics();
 
@@ -686,11 +714,14 @@ void Host_ServerFrame( void )
 	// if server is not active, do nothing
 	if( !svs.initialized ) return;
 
-	if( sv_fps.value != 0.0f && ( sv.simulating || sv.state != ss_active ))
+	if( sv_fps.value > 0.0f && ( sv.simulating || sv.state != ss_active ))
 		sv.time_residual += host.frametime;
 
-	if( sv_fps.value == 0.0f )
+	if( sv_fps.value <= 0.0f )
+	{
 		sv.frametime = host.frametime;
+		sv.time_residual = 0.0;
+	}
 	svgame.globals->frametime = sv.frametime;
 
 	// check clients timewindow

@@ -627,6 +627,8 @@ void SV_Shutdown( const char *finalmsg );
 void SV_ShutdownFilter( void );
 void Host_ServerFrame( void );
 qboolean SV_Active( void );
+double SV_FixedFrameTime( void );
+double SV_FrameTimeResidual( void );
 
 /*
 ==============================================================

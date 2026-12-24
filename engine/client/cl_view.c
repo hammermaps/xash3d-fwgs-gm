@@ -138,7 +138,7 @@ static void V_SetRefParams( ref_params_t *fd )
 	fd->waterlevel = cl.local.waterlevel;
 
 	VectorCopy( cl.simvel, fd->simvel );
-	VectorCopy( cl.simorg, fd->simorg );
+	VectorAdd( cl.simorg, cl.local.groundoffset, fd->simorg );
 
 	VectorCopy( cl.viewheight, fd->viewheight );
 	fd->idealpitch = cl.local.idealpitch;
@@ -284,7 +284,7 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
 {
 	// part1: deniable updates
 	VectorCopy( fd->simvel, cl.simvel );
-	VectorCopy( fd->simorg, cl.simorg );
+	VectorSubtract( fd->simorg, cl.local.groundoffset, cl.simorg );
 	VectorCopy( fd->punchangle, cl.punchangle );
 	VectorCopy( fd->viewheight, cl.viewheight );
 

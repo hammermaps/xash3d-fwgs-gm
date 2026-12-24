@@ -1219,7 +1219,10 @@ static void SV_EstablishTimeBase( sv_client_t *cl, const usercmd_t *cmds, int dr
 	for( int i = numcmds - 1; i >= 0; i-- )
 		runcmd_time += cmds[i].msec / 1000.0;
 
-	cl->timebase = sv.time + sv.frametime - runcmd_time;
+	// with a fixed simulation rate several commands arrive between two steps
+	if( SV_FixedFrameTime() > 0.0 )
+		cl->timebase = sv.time + SV_FrameTimeResidual() - runcmd_time;
+	else cl->timebase = sv.time + sv.frametime - runcmd_time;
 }
 
 /*

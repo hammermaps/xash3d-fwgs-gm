@@ -83,6 +83,165 @@ static void CL_ResetPositions( cl_entity_t *ent )
 }
 
 /*
+=========================================================================
+
+SMOOTHING BETWEEN FIXED SIMULATION STEPS
+
+With sv_fps the local server moves entities in steps that are longer than a
+rendered frame. They are drawn one step late, between their last two states.
+
+=========================================================================
+*/
+typedef struct
+{
+	vec3_t	origin;
+	vec3_t	angles;
+	float	msg_time;		// of the state before the current one
+	int	modelindex;
+} step_state_t;
+
+static step_state_t	cl_prevstep[MAX_EDICTS];
+
+/*
+==================
+CL_FixedFrameTime
+
+length of a step of the local server, 0 if there is nothing to smooth
+==================
+*/
+double CL_FixedFrameTime( void )
+{
+	if( cl.maxclients > 1 || cls.demoplayback || !SV_Active( ))
+		return 0.0;
+
+	return SV_FixedFrameTime();
+}
+
+static void CL_StoreStep( const cl_entity_t *ent, int number )
+{
+	step_state_t *step = &cl_prevstep[number];
+
+	VectorCopy( ent->curstate.origin, step->origin );
+	VectorCopy( ent->curstate.angles, step->angles );
+	step->msg_time = ent->curstate.msg_time;
+	step->modelindex = ent->curstate.modelindex;
+}
+
+/*
+==================
+CL_StepOrigin
+
+returns false if the entity did not move or must not be smoothed
+==================
+*/
+static qboolean CL_StepOrigin( const cl_entity_t *ent, vec3_t origin, vec3_t angles )
+{
+	const step_state_t	*step = &cl_prevstep[ent->index];
+	const entity_state_t	*state = &ent->curstate;
+	double	length = CL_FixedFrameTime();
+	double	interval = cl_serverframetime();
+	vec3_t	delta;
+
+	if( length <= 0.0 || interval <= 0.0 || cl_nointerp.value > 0.0f )
+		return false;
+
+	// the entity must be part of the last two messages
+	if( state->msg_time != (float)cl.mtime[0] || step->msg_time != (float)cl.mtime[1] )
+		return false;
+
+	if( step->modelindex != state->modelindex || FBitSet( state->effects, EF_NOINTERP ))
+		return false;
+
+	if( VectorCompare( state->origin, step->origin ) && VectorCompare( state->angles, step->angles ))
+		return false;
+
+	VectorSubtract( state->origin, step->origin, delta );
+	if( VectorLength( delta ) > clgame.movevars.maxvelocity * interval * 1.8f ) // diagonal
+		return false; // teleported
+
+	double frac = ( cl.time - length - cl.mtime[1] ) / interval;
+	frac = bound( 0.0, frac, 1.0 );
+
+	VectorMA( step->origin, frac, delta, origin );
+
+	if( !VectorCompare( state->angles, step->angles ))
+	{
+		vec4_t	q, q1, q2;
+
+		AngleQuaternion( step->angles, q1, false );
+		AngleQuaternion( state->angles, q2, false );
+		QuaternionSlerp( q1, q2, frac, q );
+		QuaternionAngle( q, angles );
+	}
+	else VectorCopy( state->angles, angles );
+
+	return true;
+}
+
+/*
+==================
+CL_UpdateGroundOffset
+
+The predicted player stands on the current state of a train or lift, but that
+is drawn one step late. Move the view along with what is drawn.
+==================
+*/
+static void CL_UpdateGroundOffset( void )
+{
+	static int	lastground = -1;
+	static vec3_t	decay, drawnorigin;
+	static double	decaytime;
+	const double	decaylength = 0.1;
+	vec3_t		offset = { 0.0f, 0.0f, 0.0f };
+	vec3_t		origin, angles;
+	cl_entity_t	*ground = NULL;
+
+	if( CL_FixedFrameTime() <= 0.0 )
+	{
+		VectorClear( cl.local.groundoffset );
+		VectorClear( decay );
+		lastground = -1;
+		return;
+	}
+
+	if( cl.local.onground > 0 )
+		ground = CL_GetEntityByIndex( cl.local.onground );
+
+	if( ground && ground->index == cl.local.onground && CL_StepOrigin( ground, origin, angles ))
+	{
+		matrix3x4	current, drawn;
+		vec3_t	local;
+
+		Matrix3x4_CreateFromEntity( current, ground->curstate.angles, ground->curstate.origin, 1.0f );
+		Matrix3x4_CreateFromEntity( drawn, angles, origin, 1.0f );
+		Matrix3x4_VectorITransform( current, cl.simorg, local );
+		Matrix3x4_VectorTransform( drawn, local, offset );
+		VectorSubtract( offset, cl.simorg, offset );
+	}
+
+	// fade out what is left after a jump or a step to another entity
+	if( cl.local.onground != lastground )
+	{
+		vec3_t	expected;
+
+		// the last step may still have moved the player along
+		VectorMA( drawnorigin, host.frametime, cl.simvel, expected );
+		VectorSubtract( expected, cl.simorg, decay );
+		VectorSubtract( decay, offset, decay );
+		decaytime = host.realtime;
+		lastground = cl.local.onground;
+
+		if( VectorLength( decay ) > 64.0f )
+			VectorClear( decay );
+	}
+
+	float frac = 1.0 - ( host.realtime - decaytime ) / decaylength;
+	frac = bound( 0.0f, frac, 1.0f );
+	VectorMA( offset, frac, decay, cl.local.groundoffset );
+	VectorAdd( cl.simorg, cl.local.groundoffset, drawnorigin );
+}
+
+/*
 ==================
 CL_EntityTeleported
 
@@ -619,6 +778,7 @@ void CL_ProcessPacket( frame_t *frame )
 			clgame.dllFuncs.pfnTxferLocalOverrides( state, &frame->clientdata );
 
 		// shuffle states
+		CL_StoreStep( ent, state->number );
 		ent->prevstate = ent->curstate;
 		ent->curstate = *state;
 
@@ -1069,7 +1229,7 @@ static void CL_LinkPlayers( frame_t *frame )
 
 			if( cls.demoplayback == DEMO_QUAKE1 )
 				VectorLerp( ent->prevstate.origin, cl.lerpFrac, ent->curstate.origin, cl.simorg );
-			VectorCopy( cl.simorg, ent->origin );
+			VectorAdd( cl.simorg, cl.local.groundoffset, ent->origin );
 		}
 		else
 		{
@@ -1240,6 +1400,18 @@ static void CL_LinkPacketEntities( frame_t *frame )
 			}
 		}
 
+		// everything that has no smoothing of its own yet
+		if( !interpolate && !parametric && ent->curstate.movetype != MOVETYPE_FOLLOW )
+		{
+			vec3_t	origin, angles;
+
+			if( CL_StepOrigin( ent, origin, angles ))
+			{
+				VectorCopy( origin, ent->origin );
+				VectorCopy( angles, ent->angles );
+			}
+		}
+
 		if( ent->model->type != mod_brush )
 		{
 			// NOTE: never pass sprites with rendercolor '0 0 0' it's a stupid Valve Hammer Editor bug
@@ -1322,6 +1494,8 @@ void CL_EmitEntities( void )
 	CL_SetIdealPitch ();
 
 	ref.dllFuncs.R_ClearScene ();
+
+	CL_UpdateGroundOffset ();
 
 	// link all the visible clients first
 	CL_LinkPlayers ( &cl.frames[cl.parsecountmod] );
