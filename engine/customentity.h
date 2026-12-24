@@ -19,9 +19,10 @@
 
 // Custom Entities
 
-// Start/End Entity is encoded as 12 bits of entity index, and 4 bits of attachment (4:12)
-#define BEAMENT_ENTITY( x )		((x) & 0xFFF)
-#define BEAMENT_ATTACHMENT( x )	(((x)>>12) & 0xF)
+// Start/End Entity is encoded as 16 bits of entity index, and 4 bits of attachment (4:16)
+#define BEAMENT_ENTITY( x )		((x) & 0xFFFF)
+#define BEAMENT_ATTACHMENT( x )	(((x)>>16) & 0xF)
+#define BEAMENT_INDEX( entity, attachment )	(((entity) & 0xFFFF) | (((attachment) & 0xF) << 16))
 
 // Beam types, encoded as a byte
 enum
@@ -59,9 +60,10 @@ enum
 
 // Custom Entities
 
-// Start/End Entity is encoded as 12 bits of entity index, and 4 bits of attachment (4:12)
-#define BEAMENT_ENTITY( x )		((x) & 0xFFF)
-#define BEAMENT_ATTACHMENT( x )	(((x)>>12) & 0xF)
+// Start/End Entity is encoded as 16 bits of entity index, and 4 bits of attachment (4:16)
+#define BEAMENT_ENTITY( x )		((x) & 0xFFFF)
+#define BEAMENT_ATTACHMENT( x )	(((x)>>16) & 0xF)
+#define BEAMENT_INDEX( entity, attachment )	(((entity) & 0xFFFF) | (((attachment) & 0xF) << 16))
 
 // Beam types, encoded as a byte
 enum 

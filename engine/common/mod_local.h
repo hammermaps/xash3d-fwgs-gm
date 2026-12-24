@@ -161,6 +161,16 @@ void Mod_NeedCRC( const char *name, qboolean needCRC );
 void Mod_FreeUnused( void );
 void Mod_LoadDetailTextures( model_t *mod );
 
+// PXWM world without the optional HULL chunk: it has no clipping hulls and
+// must be traced by the game's physics adapter
+qboolean Mod_PxwmHasSurfaces( const model_t *mod );
+msurface_t *Mod_PxwmTraceSurface( const model_t *mod, const vec3_t start, const vec3_t end );
+
+static inline qboolean Mod_IsHullless( const model_t *mod )
+{
+	return mod->type == mod_pxwm && !mod->hulls[0].planes;
+}
+
 //
 // mod_alias.c
 //
@@ -171,6 +181,7 @@ void Mod_LoadAliasModel( model_t *mod, const void *buffer, size_t buffersize, qb
 //
 void Mod_LoadBrushModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded );
 void Mod_SetWorldModel( model_t *mod );
+void Mod_FindModelOrigin( const char *entities, const char *modelname, vec3_t origin );
 qboolean Mod_TestBmodelLumps( file_t *f, const char *name, byte *mod_base, size_t buffersize, qboolean silent, dlump_t *entities );
 int Mod_FatPVS( const vec3_t org, float radius, byte *visbuffer, int visbytes, qboolean merge, qboolean fullvis, qboolean phs );
 qboolean Mod_BoxVisible( const vec3_t mins, const vec3_t maxs, const byte *visbits );

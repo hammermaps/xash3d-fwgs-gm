@@ -181,8 +181,10 @@ namespace pxwm
 				for (const LightmapPage &candidate : world.lightmap_pages)
 				{
 					if (candidate.cell_id != cell_id || candidate.local_index != binding->page_index) continue;
-					if (candidate.width == 0 || candidate.height == 0 || candidate.format != 0) break;
-					if (candidate.data.size() != size_t(candidate.width) * size_t(candidate.height) * 3u) break;
+					if (candidate.width == 0 || candidate.height == 0) break;
+					if (candidate.format != kLightmapFormatLdrRgb8 && candidate.format != kLightmapFormatHdrRgb16f) break;
+					const size_t bytes_per_pixel = candidate.format == kLightmapFormatHdrRgb16f ? 6u : 3u;
+					if (candidate.data.size() != size_t(candidate.width) * size_t(candidate.height) * bytes_per_pixel) break;
 					result.page = &candidate;
 					result.binding = binding;
 					return result;
@@ -204,7 +206,18 @@ namespace pxwm
 			nv = std::max(0.0f, std::min(1.0f, nv));
 			const uint32_t x = std::min(page.width - 1, uint32_t(nu * float(page.width)));
 			const uint32_t y = std::min(page.height - 1, uint32_t(nv * float(page.height)));
-			const size_t offset = (size_t(y) * size_t(page.width) + size_t(x)) * 3u;
+			const size_t pixel = size_t(y) * size_t(page.width) + size_t(x);
+			if (page.format == kLightmapFormatHdrRgb16f)
+			{
+				for (int a = 0; a < 3; ++a)
+				{
+					const size_t offset = pixel * 6u + size_t(a) * 2u;
+					const uint16_t half = uint16_t(page.data[offset] | (uint16_t(page.data[offset + 1]) << 8));
+					out_rgb[a] = double(DecodeLightmapHalf(half));
+				}
+				return;
+			}
+			const size_t offset = pixel * 3u;
 			for (int a = 0; a < 3; ++a)
 				out_rgb[a] = double(page.data[offset + size_t(a)]) / 255.0;
 		}

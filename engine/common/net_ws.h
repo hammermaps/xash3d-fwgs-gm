@@ -38,7 +38,7 @@ typedef enum
 
 
 #if !XASH_LOW_MEMORY
-#define MAX_INIT_MSG		0x30000	// max length of possible message
+#define MAX_INIT_MSG		0x100000	// max length of possible message, baselines of 32768 entities
 #else
 #define MAX_INIT_MSG		0x8000
 #endif

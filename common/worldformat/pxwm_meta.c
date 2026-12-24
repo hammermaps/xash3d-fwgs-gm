@@ -738,6 +738,119 @@ static int add_meta_submodel( pxwm_meta_t *meta, const char *name, uint64_t owne
 	return 1;
 }
 
+/* children always follow their parent, so a valid tree can not contain cycles */
+static int clip_child_valid( int32_t child, int64_t parent, uint32_t node_count )
+{
+	return child < 0 ? child >= -32768 : ( child > parent && (uint32_t)child < node_count );
+}
+
+static int parse_hulls_chunk( const unsigned char *data, size_t size, pxwm_meta_t *out, char *error, size_t error_size )
+{
+	meta_reader_t r;
+	uint32_t planes = 0, nodes = 0, models = 0, i, k, v = 0;
+	r.data = data; r.size = size; r.pos = 0;
+	if( !read_u32( &r, &planes ) || !read_u32( &r, &nodes ) || !read_u32( &r, &models )
+		|| (uint64_t)planes * 20u + (uint64_t)nodes * 12u + (uint64_t)models * 44u != (uint64_t)( r.size - r.pos ))
+	{
+		set_error( error, error_size, "PXWM HULL: invalid chunk size" );
+		return 0;
+	}
+	if( !models ) return 1;
+	if( !planes ) goto invalid;
+	out->clip_planes = (pxwm_meta_clipplane_t *)calloc( planes, sizeof( *out->clip_planes ));
+	out->clip_nodes = (pxwm_meta_clipnode_t *)calloc( nodes ? nodes : 1u, sizeof( *out->clip_nodes ));
+	out->clip_models = (pxwm_meta_clipmodel_t *)calloc( models, sizeof( *out->clip_models ));
+	if( !out->clip_planes || !out->clip_nodes || !out->clip_models )
+	{
+		set_error( error, error_size, "PXWM HULL: out of memory" );
+		return 0;
+	}
+	out->clip_plane_count = planes;
+	out->clip_node_count = nodes;
+	out->clip_model_count = models;
+	for( i = 0; i < planes; ++i )
+	{
+		pxwm_meta_clipplane_t *p = &out->clip_planes[i];
+		for( k = 0; k < 3; ++k )
+			if( !read_f32( &r, &p->normal[k] ) || !finite_float( p->normal[k] )) goto invalid;
+		if( !read_f32( &r, &p->dist ) || !finite_float( p->dist ) || !read_u32( &r, &v )) goto invalid;
+		p->type = (int32_t)v;
+	}
+	for( i = 0; i < nodes; ++i )
+	{
+		pxwm_meta_clipnode_t *n = &out->clip_nodes[i];
+		if( !read_u32( &r, &v ) || v >= planes ) goto invalid;
+		n->plane = (int32_t)v;
+		for( k = 0; k < 2; ++k )
+		{
+			if( !read_u32( &r, &v ) || !clip_child_valid( (int32_t)v, i, nodes )) goto invalid;
+			n->children[k] = (int32_t)v;
+		}
+	}
+	for( i = 0; i < models; ++i )
+	{
+		pxwm_meta_clipmodel_t *m = &out->clip_models[i];
+		for( k = 0; k < 3; ++k )
+			if( !read_f32( &r, &m->mins[k] ) || !finite_float( m->mins[k] )) goto invalid;
+		for( k = 0; k < 3; ++k )
+			if( !read_f32( &r, &m->maxs[k] ) || !finite_float( m->maxs[k] ) || m->mins[k] > m->maxs[k] ) goto invalid;
+		for( k = 0; k < 4; ++k )
+		{
+			if( !read_u32( &r, &v ) || !clip_child_valid( (int32_t)v, -1, nodes )) goto invalid;
+			m->headnode[k] = (int32_t)v;
+		}
+		if( !read_u32( &r, &m->flags )) goto invalid;
+	}
+	return 1;
+invalid:
+	set_error( error, error_size, "PXWM HULL: invalid hull data" );
+	return 0;
+}
+
+static int parse_faces_chunk( const unsigned char *data, size_t size, pxwm_meta_t *out, char *error, size_t error_size )
+{
+	meta_reader_t r;
+	uint32_t textures = 0, faces = 0, vertices = 0, i;
+	r.data = data; r.size = size; r.pos = 0;
+	if( !read_u32( &r, &textures ) || !read_u32( &r, &faces ) || !read_u32( &r, &vertices )
+		|| (uint64_t)textures * 72u + (uint64_t)faces * 16u + (uint64_t)vertices * 12u != (uint64_t)( r.size - r.pos ))
+	{
+		set_error( error, error_size, "PXWM FACE: invalid chunk size" );
+		return 0;
+	}
+	if( !textures || !faces || !vertices ) return 1;
+	out->face_textures = (pxwm_meta_facetex_t *)calloc( textures, sizeof( *out->face_textures ));
+	out->faces = (pxwm_meta_face_t *)calloc( faces, sizeof( *out->faces ));
+	out->face_vertices = (float *)calloc( vertices, 3 * sizeof( float ));
+	if( !out->face_textures || !out->faces || !out->face_vertices )
+	{
+		set_error( error, error_size, "PXWM FACE: out of memory" );
+		return 0;
+	}
+	out->face_texture_count = textures;
+	out->face_count = faces;
+	out->face_vertex_count = vertices;
+	for( i = 0; i < textures; ++i )
+	{
+		pxwm_meta_facetex_t *t = &out->face_textures[i];
+		if( !read_bytes( &r, t->name, sizeof( t->name )) || !read_u32( &r, &t->width ) || !read_u32( &r, &t->height )) goto invalid;
+		t->name[sizeof( t->name ) - 1] = '\0';
+	}
+	for( i = 0; i < faces; ++i )
+	{
+		pxwm_meta_face_t *f = &out->faces[i];
+		if( !read_u32( &r, &f->node ) || !read_u32( &r, &f->texture ) || !read_u32( &r, &f->first_vertex ) || !read_u32( &r, &f->vertex_count )) goto invalid;
+		if( f->texture >= textures || f->vertex_count < 3 || (uint64_t)f->first_vertex + f->vertex_count > vertices ) goto invalid;
+		if( i && f->node < out->faces[i - 1].node ) goto invalid;
+	}
+	for( i = 0; i < vertices * 3; ++i )
+		if( !read_f32( &r, &out->face_vertices[i] ) || !finite_float( out->face_vertices[i] )) goto invalid;
+	return 1;
+invalid:
+	set_error( error, error_size, "PXWM FACE: invalid face data" );
+	return 0;
+}
+
 static int append_entity_key_submodels( const char *text, pxwm_meta_t *meta, char *error, size_t error_size )
 {
 	const char *p = text ? text : "";
@@ -930,7 +1043,7 @@ static int read_chunk_payload( const meta_source_t *src, const unsigned char *en
 		unsigned char *buf;
 		const unsigned char *compressed = NULL;
 		unsigned char *owned_compressed = NULL;
-		if( uncompressed > ( 64u << 20 ))
+		if( uncompressed > ( 256u << 20 ))
 		{
 			set_error( error, error_size, "PXWM: decompressed chunk exceeds limit" );
 			return 0;
@@ -1125,6 +1238,34 @@ static int meta_load_source( const meta_source_t *src, const unsigned char *head
 		else if( type == chunk_type( 'C', 'E', 'L', 'L' ))
 		{
 			/* Already parsed in the first pass to provide cell origins. */
+		}
+		else if( type == chunk_type( 'H', 'U', 'L', 'L' ) && entry[6] == 1 )
+		{
+			int ok;
+			if( out->clip_models )
+			{
+				set_error( error, error_size, "PXWM: duplicate HULL chunk" );
+				goto fail;
+			}
+			if( !read_chunk_payload( src, entry, &payload, &payload_size, &owned, error, error_size ))
+				goto fail;
+			ok = parse_hulls_chunk( payload, payload_size, out, error, error_size );
+			free( owned );
+			if( !ok ) goto fail;
+		}
+		else if( type == chunk_type( 'F', 'A', 'C', 'E' ) && entry[6] == 1 )
+		{
+			int ok;
+			if( out->faces )
+			{
+				set_error( error, error_size, "PXWM: duplicate FACE chunk" );
+				goto fail;
+			}
+			if( !read_chunk_payload( src, entry, &payload, &payload_size, &owned, error, error_size ))
+				goto fail;
+			ok = parse_faces_chunk( payload, payload_size, out, error, error_size );
+			free( owned );
+			if( !ok ) goto fail;
 		}
 		else if( type == chunk_type( 'G', 'E', 'O', 'M' ))
 		{
@@ -1878,5 +2019,11 @@ void PXWM_MetaFree( pxwm_meta_t *meta )
 	for( i = 0; i < meta->submodel_count; ++i )
 		free( meta->submodels ? meta->submodels[i].name : NULL );
 	free( meta->submodels );
+	free( meta->clip_planes );
+	free( meta->clip_nodes );
+	free( meta->clip_models );
+	free( meta->face_textures );
+	free( meta->faces );
+	free( meta->face_vertices );
 	memset( meta, 0, sizeof( *meta ));
 }

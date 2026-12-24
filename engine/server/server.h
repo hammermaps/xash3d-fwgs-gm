@@ -716,6 +716,7 @@ void SV_LinkEdict( edict_t *ent, qboolean touch_triggers );
 int SV_TruePointContents( const vec3_t p );
 int SV_PointContents( const vec3_t p );
 void SV_SetLightStyle( int style, const char* s, float f );
+void SV_WriteLightStyle( sizebuf_t *msg, int style );
 int SV_LightForEntity( edict_t *pEdict );
 
 //

@@ -16,7 +16,7 @@ GNU General Public License for more details.
 #ifndef NET_PROTOCOL_H
 #define NET_PROTOCOL_H
 
-#define PROTOCOL_VERSION		49
+#define PROTOCOL_VERSION		50
 
 // server to client
 #define svc_bad			0	// immediately crash client when received
@@ -31,7 +31,7 @@ GNU General Public License for more details.
 #define svc_stufftext		9	// [string] stuffed into client's console buffer
 #define svc_setangle		10	// [angle angle angle] set the view angle to this absolute value
 #define svc_serverdata		11	// [int] protocol ...
-#define svc_lightstyle		12	// [index][pattern][float]
+#define svc_lightstyle		12	// [byte index, or LIGHTSTYLE_ESCAPE and word index][pattern][float]
 #define svc_updateuserinfo		13	// [byte] playernum, [string] userinfo
 #define svc_deltatable		14	// [table header][...]
 #define svc_clientdata		15	// [...]
@@ -113,7 +113,7 @@ GNU General Public License for more details.
 #define MAX_SOUNDS			(1<<MAX_SOUND_BITS)	// 11 bits == 2048 sounds
 #define MAX_SOUNDS_NONSENTENCE MAX_SOUNDS
 
-#define MAX_ENTITY_BITS		13		// 13 bits = 8192 edicts
+#define MAX_ENTITY_BITS		15		// 15 bits = 32768 edicts, game messages send indices as signed short
 #define MAX_EDICTS			(1<<MAX_ENTITY_BITS)
 #define MAX_EDICTS_BYTES		((MAX_EDICTS + 7) / 8)
 #define LAST_EDICT			(MAX_EDICTS - 1)
@@ -125,7 +125,8 @@ GNU General Public License for more details.
 #define MAX_USER_MESSAGES		197		// another 58 messages reserved for engine routines
 #define MAX_DLIGHTS			32		// dynamic lights (rendered per one frame)
 #define MAX_ELIGHTS			128		// a1ba: increased from 64 to 128, entity only point lights
-#define MAX_LIGHTSTYLES		256		// a1ba: increased from 64 to 256, protocol limit
+#define MAX_LIGHTSTYLES		4096		// styles from LIGHTSTYLE_ESCAPE on are sent as word, BSP30 faces only store a byte
+#define LIGHTSTYLE_ESCAPE		255		// marks an unused slot in BSP30 and PXWM faces, so no light uses it
 #define MAX_RENDER_DECALS		4096		// max rendering decals per a level
 
 // sound proto
@@ -184,6 +185,7 @@ GNU General Public License for more details.
 #undef MAX_CUSTOM
 #undef MAX_DLIGHTS
 #undef MAX_ELIGHTS
+#undef MAX_LIGHTSTYLES
 #undef MAX_RENDER_DECALS
 #undef MAX_RESOURCES
 // memory reduced protocol, not for use in multiplayer (but still compatible)
@@ -195,6 +197,7 @@ GNU General Public License for more details.
 #define MAX_CUSTOM			32
 #define MAX_DLIGHTS			16		// dynamic lights (rendered per one frame)
 #define MAX_ELIGHTS			32		// entity only point lights
+#define MAX_LIGHTSTYLES		256
 #define MAX_RENDER_DECALS		64		// max rendering decals per a level
 #define MAX_RESOURCES		1024
 #elif XASH_LOW_MEMORY == 1
@@ -313,8 +316,8 @@ extern const char *const svc_goldsrc_strings[svc_lastmsg+1];
 #define MAX_GOLDSRC_ENTITY_BITS   11
 #define MAX_GOLDSRC_WON_WEAPON_BITS 5 // 5 bits == 32 predictable weapons
 // #define MAX_GOLDSRC_EDICTS        BIT( MAX_ENTITY_BITS )
-#define MAX_GOLDSRC_EDICTS        ( BIT( MAX_ENTITY_BITS ) + ( MAX_CLIENTS * 15 ))
-#define LAST_GOLDSRC_EDICT        ( BIT( MAX_ENTITY_BITS ) - 1 )
+#define MAX_GOLDSRC_EDICTS        ( BIT( 13 ) + ( MAX_CLIENTS * 15 ))
+#define LAST_GOLDSRC_EDICT        ( BIT( 13 ) - 1 )
 
 // Master Server protocol
 

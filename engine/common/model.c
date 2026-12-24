@@ -291,6 +291,295 @@ model_t *Mod_FindName( const char *filename, qboolean trackCRC )
 	return mod;
 }
 
+// Source faces of the current PXWM world. Everything lives in the mempool of
+// the world model, so the data is only valid as long as this model is loaded.
+typedef struct
+{
+	model_t		*world;
+	dmodel_t	*submodels;	// identifies the inline models of this world
+	pxwm_meta_face_t *faces;
+	vec3_t		*vertices;
+	msurface_t	*surfaces;	// one for each texture
+	uint32_t	numfaces;
+	uint32_t	nummodels;
+	struct
+	{
+		uint32_t	*firstface;	// for each node of hull 0
+		uint32_t	*numfaces;
+	} *models;
+} pxwm_surfaces_t;
+
+static pxwm_surfaces_t pxwm_surfaces;
+
+/*
+==================
+Mod_LoadPxwmFaces
+==================
+*/
+static void Mod_LoadPxwmFaces( model_t *mod, const pxwm_meta_t *meta )
+{
+	memset( &pxwm_surfaces, 0, sizeof( pxwm_surfaces ));
+
+	if( !world.loading || !meta->face_count )
+		return;
+
+	pxwm_surfaces.world = mod;
+	pxwm_surfaces.submodels = mod->submodels;
+	pxwm_surfaces.numfaces = meta->face_count;
+	pxwm_surfaces.nummodels = meta->clip_model_count;
+	pxwm_surfaces.models = Mem_Calloc( mod->mempool, meta->clip_model_count * sizeof( *pxwm_surfaces.models ));
+	pxwm_surfaces.faces = Mem_Malloc( mod->mempool, meta->face_count * sizeof( *meta->faces ));
+	memcpy( pxwm_surfaces.faces, meta->faces, meta->face_count * sizeof( *meta->faces ));
+	pxwm_surfaces.vertices = Mem_Malloc( mod->mempool, meta->face_vertex_count * sizeof( vec3_t ));
+	memcpy( pxwm_surfaces.vertices, meta->face_vertices, meta->face_vertex_count * sizeof( vec3_t ));
+
+	// the game code links its materials to these textures
+	mod->numtextures = meta->face_texture_count;
+	mod->textures = Mem_Calloc( mod->mempool, mod->numtextures * sizeof( *mod->textures ));
+	pxwm_surfaces.surfaces = Mem_Calloc( mod->mempool, mod->numtextures * sizeof( msurface_t ));
+	for( int i = 0; i < mod->numtextures; i++ )
+	{
+		// game code sees its own fields at the end of these structures
+		texture_t *tex = Mem_Calloc( mod->mempool, sizeof( *tex ) + 64 );
+		mtexinfo_t *texinfo = Mem_Calloc( mod->mempool, sizeof( *texinfo ));
+		mextrasurf_t *info = Mem_Calloc( mod->mempool, sizeof( *info ));
+
+		// lower case like the names of a loaded bsp
+		Q_strnlwr( meta->face_textures[i].name, tex->name, sizeof( tex->name ));
+		tex->width = meta->face_textures[i].width;
+		tex->height = meta->face_textures[i].height;
+		texinfo->texture = tex;
+		info->surf = &pxwm_surfaces.surfaces[i];
+		pxwm_surfaces.surfaces[i].texinfo = texinfo;
+		pxwm_surfaces.surfaces[i].info = info;
+		mod->textures[i] = tex;
+	}
+}
+
+/*
+==================
+Mod_LinkPxwmFaces
+
+hulls are renumbered on loading, so assign the faces to the new nodes
+==================
+*/
+static void Mod_LinkPxwmFaces( model_t *mod, uint32_t model, const int *source, uint32_t count )
+{
+	uint32_t *first = Mem_Calloc( mod->mempool, count * sizeof( *first ));
+	uint32_t *num = Mem_Calloc( mod->mempool, count * sizeof( *num ));
+
+	for( uint32_t i = 0; i < count; i++ )
+	{
+		uint32_t lo = 0, hi = pxwm_surfaces.numfaces;
+
+		if( source[i] < 0 )
+			continue;
+
+		while( lo < hi )
+		{
+			const uint32_t mid = lo + ( hi - lo ) / 2;
+			if( pxwm_surfaces.faces[mid].node < (uint32_t)source[i] ) lo = mid + 1;
+			else hi = mid;
+		}
+
+		first[i] = lo;
+		while( lo < pxwm_surfaces.numfaces && pxwm_surfaces.faces[lo].node == (uint32_t)source[i] )
+			lo++;
+		num[i] = lo - first[i];
+	}
+
+	pxwm_surfaces.models[model].firstface = first;
+	pxwm_surfaces.models[model].numfaces = num;
+}
+
+static qboolean Mod_PxwmPointInFace( const pxwm_meta_face_t *face, const vec3_t normal, const vec3_t point )
+{
+	const vec3_t *verts = (const vec3_t *)&pxwm_surfaces.vertices[face->first_vertex];
+	qboolean front = false, back = false;
+
+	for( uint32_t i = 0; i < face->vertex_count; i++ )
+	{
+		vec3_t edge, delta, side;
+
+		VectorSubtract( verts[( i + 1 ) % face->vertex_count], verts[i], edge );
+		VectorSubtract( point, verts[i], delta );
+		CrossProduct( edge, delta, side );
+
+		const float dist = DotProduct( side, normal );
+		const float epsilon = VectorLength( edge ) * FRAC_EPSILON;
+		if( dist > epsilon ) front = true;
+		else if( dist < -epsilon ) back = true;
+		if( front && back )
+			return false;
+	}
+
+	return true;
+}
+
+static msurface_t *Mod_PxwmTraceSurface_r( const hull_t *hull, uint32_t model, int num, const vec3_t p1, const vec3_t p2 )
+{
+	while( num >= 0 )
+	{
+		const mclipnode32_t *node = &hull->clipnodes32[num];
+		const mplane_t *plane = &hull->planes[node->planenum];
+		const float t1 = PlaneDiff( p1, plane );
+		const float t2 = PlaneDiff( p2, plane );
+
+		if( t1 >= -FRAC_EPSILON && t2 >= -FRAC_EPSILON )
+		{
+			num = node->children[0];
+			continue;
+		}
+
+		if( t1 < FRAC_EPSILON && t2 < FRAC_EPSILON )
+		{
+			num = node->children[1];
+			continue;
+		}
+
+		const int side = ( t1 < 0.0f );
+		const float frac = bound( 0.0f, t1 / ( t1 - t2 ), 1.0f );
+		vec3_t mid;
+		VectorLerp( p1, frac, p2, mid );
+
+		msurface_t *surf = Mod_PxwmTraceSurface_r( hull, model, node->children[side], p1, mid );
+		if( surf ) return surf;
+
+		const uint32_t first = pxwm_surfaces.models[model].firstface[num];
+		for( uint32_t i = first; i < first + pxwm_surfaces.models[model].numfaces[num]; i++ )
+		{
+			if( Mod_PxwmPointInFace( &pxwm_surfaces.faces[i], plane->normal, mid ))
+				return &pxwm_surfaces.surfaces[pxwm_surfaces.faces[i].texture];
+		}
+
+		return Mod_PxwmTraceSurface_r( hull, model, node->children[side ^ 1], mid, p2 );
+	}
+
+	return NULL;
+}
+
+/*
+==================
+Mod_PxwmHasSurfaces
+
+true for the PXWM world and its inline models
+==================
+*/
+qboolean Mod_PxwmHasSurfaces( const model_t *mod )
+{
+	if( !mod || !pxwm_surfaces.world || pxwm_surfaces.world->type != mod_pxwm )
+		return false;
+	return mod == pxwm_surfaces.world || ( mod->name[0] == '*' && mod->submodels == pxwm_surfaces.submodels );
+}
+
+/*
+==================
+Mod_PxwmTraceSurface
+
+find the face hit by a line in the space of the model. The returned surface
+describes the texture only.
+==================
+*/
+msurface_t *Mod_PxwmTraceSurface( const model_t *mod, const vec3_t start, const vec3_t end )
+{
+	const uint32_t model = mod->name[0] == '*' ? Q_atoi( mod->name + 1 ) : 0;
+
+	if( model >= pxwm_surfaces.nummodels || !mod->hulls[0].clipnodes32 || !pxwm_surfaces.models[model].firstface )
+		return NULL;
+	return Mod_PxwmTraceSurface_r( &mod->hulls[0], model, mod->hulls[0].firstclipnode, start, end );
+}
+
+/*
+==================
+Mod_PxwmEmitHull_r
+
+Copies one clipping tree into a compact array that starts at node 0. The PXWM
+reader guarantees that children follow their parent, so trees are finite.
+==================
+*/
+static int Mod_PxwmEmitHull_r( const pxwm_meta_t *meta, mclipnode32_t *out, uint32_t *count, int *source, int num )
+{
+	if( num < 0 )
+		return num;
+
+	if( *count >= meta->clip_node_count )
+		return CONTENTS_EMPTY; // shared subtrees are never written by the compiler
+
+	const pxwm_meta_clipnode_t *in = &meta->clip_nodes[num];
+	const int index = ( *count )++;
+
+	source[index] = num;
+	out[index].planenum = in->plane;
+	for( int i = 0; i < 2; i++ )
+		out[index].children[i] = Mod_PxwmEmitHull_r( meta, out, count, source, in->children[i] );
+
+	return index;
+}
+
+/*
+==================
+Mod_LoadPxwmHulls
+
+Builds the 32-bit clipping hulls of the world and all inline submodels.
+==================
+*/
+static void Mod_LoadPxwmHulls( model_t *mod, const pxwm_meta_t *meta, hull_t (*hulls)[MAX_MAP_HULLS] )
+{
+	mclipnode32_t *nodes = Mem_Malloc( mod->mempool, ( meta->clip_node_count + 1 ) * sizeof( *nodes ));
+	int *source = Mem_Malloc( mod->mempool, ( meta->clip_node_count + 1 ) * sizeof( *source ));
+	mplane_t *planes = Mem_Calloc( mod->mempool, meta->clip_plane_count * sizeof( *planes ));
+	for( uint32_t i = 0; i < meta->clip_plane_count; i++ )
+	{
+		VectorCopy( meta->clip_planes[i].normal, planes[i].normal );
+		planes[i].dist = meta->clip_planes[i].dist;
+		planes[i].type = meta->clip_planes[i].type;
+		planes[i].signbits = SignbitsForPlane( planes[i].normal );
+	}
+
+	for( uint32_t i = 0; i < meta->clip_model_count; i++ )
+	{
+		for( int j = 0; j < MAX_MAP_HULLS; j++ )
+		{
+			// same hull order as in Mod_SetupHull
+			static const int sizes[MAX_MAP_HULLS] = { 0, 0, 3, 1 };
+			hull_t *hull = &hulls[i][j];
+			uint32_t count = 0;
+
+			if( j > 0 )
+			{
+				VectorCopy( host.player_mins[sizes[j]], hull->clip_mins );
+				VectorCopy( host.player_maxs[sizes[j]], hull->clip_maxs );
+
+				if( VectorIsNull( hull->clip_mins ) && VectorIsNull( hull->clip_maxs ))
+					continue; // no hull specified
+			}
+
+			int head = Mod_PxwmEmitHull_r( meta, nodes, &count, source, meta->clip_models[i].headnode[j] );
+
+			if( head < 0 )
+			{
+				// keep a valid root node, engine code starts at node 0
+				nodes[0].planenum = 0;
+				nodes[0].children[0] = nodes[0].children[1] = head;
+				source[0] = -1;
+				count = 1;
+			}
+
+			hull->clipnodes32 = Mem_Malloc( mod->mempool, count * sizeof( *hull->clipnodes32 ));
+			memcpy( hull->clipnodes32, nodes, count * sizeof( *hull->clipnodes32 ));
+			hull->planes = planes;
+			hull->firstclipnode = 0;
+			hull->lastclipnode = count - 1;
+
+			if( j == 0 && pxwm_surfaces.models )
+				Mod_LinkPxwmFaces( mod, i, source, count );
+		}
+	}
+
+	Mem_Free( source );
+	Mem_Free( nodes );
+}
+
 /*
 ==================
 Mod_LoadPxwmModel
@@ -366,6 +655,26 @@ static void Mod_LoadPxwmModelFromMeta( model_t *mod, const pxwm_meta_t *meta, qb
 	mod->firstmodelsurface = 0;
 	mod->nummodelsurfaces = 0;
 
+	hull_t (*hulls)[MAX_MAP_HULLS] = NULL;
+	if( meta->clip_model_count )
+	{
+		hulls = Mem_Calloc( mod->mempool, meta->clip_model_count * sizeof( *hulls ));
+		Mod_LoadPxwmFaces( mod, meta );
+		Mod_LoadPxwmHulls( mod, meta, hulls );
+		if( world.loading )
+			world.version = QBSP2_VERSION; // selects 32-bit clipnodes
+
+		memcpy( mod->hulls, hulls[0], sizeof( mod->hulls ));
+		mod->planes = mod->hulls[0].planes;
+		mod->numplanes = meta->clip_plane_count;
+		for( a = 0; a < 3; ++a )
+		{
+			// spread the mins / maxs by a unit like for the bsp worldmodel
+			mod->mins[a] = submodel[0].mins[a] = meta->clip_models[0].mins[a] - 1.0f;
+			mod->maxs[a] = submodel[0].maxs[a] = meta->clip_models[0].maxs[a] + 1.0f;
+		}
+		mod->radius = RadiusFromBounds( mod->mins, mod->maxs );
+	}
 
 	// Recreate inline brush submodels (*1, *2, ...) from PXWM entity-owned
 	// geometry bounds. They share the lightweight box-hull path with the
@@ -405,6 +714,45 @@ static void Mod_LoadPxwmModelFromMeta( model_t *mod, const pxwm_meta_t *meta, qb
 					mod->submodels[index].maxs[a] = (float)sm->maxs[a];
 				}
 				mod->submodels[index].headnode[0] = 0;
+			}
+
+			if( hulls && index > 0 && (uint32_t)index < meta->clip_model_count )
+			{
+				const pxwm_meta_clipmodel_t *cm = &meta->clip_models[index];
+				vec3_t origin = { 0.0f, 0.0f, 0.0f };
+
+				// with real hulls it's a regular brush model without surfaces;
+				// the leaf root makes surface lookups fail gracefully
+				submod->type = mod_brush;
+				submod->numframes = 2;
+				submod->leafs = mod->leafs;
+				submod->nodes = mod->nodes;
+				submod->planes = mod->planes;
+				submod->numplanes = mod->numplanes;
+				submod->entities = mod->entities;
+				submod->submodels = mod->submodels;
+				submod->numsubmodels = mod->numsubmodels;
+				memcpy( submod->hulls, hulls[index], sizeof( submod->hulls ));
+
+				for( a = 0; a < 3; ++a )
+				{
+					// spread the mins / maxs by a unit like for bsp submodels
+					submod->mins[a] = mod->submodels[index].mins[a] = cm->mins[a] - 1.0f;
+					submod->maxs[a] = mod->submodels[index].maxs[a] = cm->maxs[a] + 1.0f;
+				}
+				submod->radius = RadiusFromBounds( submod->mins, submod->maxs );
+
+				// mark models that have origin brushes
+				Mod_FindModelOrigin( mod->entities, sm->name, origin );
+				VectorCopy( origin, mod->submodels[index].origin );
+				if( !VectorIsNull( origin ))
+					SetBits( submod->flags, MODEL_HAS_ORIGIN );
+				if( FBitSet( cm->flags, PXWM_CLIPMODEL_LIQUID ))
+					SetBits( submod->flags, MODEL_LIQUID );
+				if( FBitSet( cm->flags, PXWM_CLIPMODEL_CONVEYOR ))
+					SetBits( submod->flags, MODEL_CONVEYOR );
+				if( FBitSet( cm->flags, PXWM_CLIPMODEL_TRANSPARENT ))
+					SetBits( submod->flags, MODEL_TRANSPARENT );
 			}
 		}
 	}

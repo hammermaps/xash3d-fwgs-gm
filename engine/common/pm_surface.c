@@ -16,6 +16,7 @@ GNU General Public License for more details.
 #include "common.h"
 #include "xash3d_mathlib.h"
 #include "pm_local.h"
+#include "mod_local.h"
 #include "ref_common.h"
 
 #undef FRAC_EPSILON
@@ -180,7 +181,7 @@ msurface_t *PM_TraceSurface( physent_t *pe, vec3_t start, vec3_t end )
 {
 	model_t *bmodel = pe->model;
 
-	if( !bmodel || bmodel->type != mod_brush )
+	if( !bmodel || ( bmodel->type != mod_brush && !Mod_PxwmHasSurfaces( bmodel )))
 		return NULL;
 
 	hull_t *hull = &pe->model->hulls[0];
@@ -200,6 +201,9 @@ msurface_t *PM_TraceSurface( physent_t *pe, vec3_t start, vec3_t end )
 		Matrix4x4_VectorITransform( matrix, start, start_l );
 		Matrix4x4_VectorITransform( matrix, end, end_l );
 	}
+
+	if( Mod_PxwmHasSurfaces( bmodel ))
+		return Mod_PxwmTraceSurface( bmodel, start_l, end_l );
 
 	return PM_RecursiveSurfCheck( bmodel, &bmodel->nodes[hull->firstclipnode], start_l, end_l );
 }

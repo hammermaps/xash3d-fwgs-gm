@@ -578,7 +578,7 @@ activate server on changed map, run physics
 void SV_ActivateServer( int runPhysics )
 {
 	int		i, numFrames;
-	byte		msg_buf[MAX_INIT_MSG];
+	static byte		msg_buf[MAX_INIT_MSG];
 	sizebuf_t		msg;
 	sv_client_t	*cl;
 

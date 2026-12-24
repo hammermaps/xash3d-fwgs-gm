@@ -43,7 +43,7 @@ struct entity_state_s
 	int		sequence;
 	float		frame;
 	int		colormap;
-	short		skin;
+	int		skin;		// holds entity indices for beams
 	short		solid;
 	int		effects;
 	float		scale;
@@ -236,7 +236,7 @@ struct entity_state_s
 	int		sequence;
 	float		frame;
 	int		colormap;
-	short		skin;
+	int		skin;		// holds entity indices for beams
 	short		solid;
 	int		effects;
 	float		scale;

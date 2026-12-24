@@ -1629,10 +1629,7 @@ void SV_SendServerdata( sizebuf_t *msg, sv_client_t *cl )
 		if( !sv.lightstyles[i].pattern[0] )
 			continue;	// unused style
 
-		MSG_BeginServerCmd( msg, svc_lightstyle );
-		MSG_WriteByte( msg, i ); // stylenum
-		MSG_WriteString( msg, sv.lightstyles[i].pattern );
-		MSG_WriteFloat( msg, sv.lightstyles[i].time );
+		SV_WriteLightStyle( msg, i );
 	}
 }
 
@@ -1653,7 +1650,7 @@ This will be sent on the initial connection and upon each server load.
 */
 static qboolean SV_New_f( sv_client_t *cl )
 {
-	byte		msg_buf[MAX_INIT_MSG];
+	static byte		msg_buf[MAX_INIT_MSG];
 	char		szRejectReason[128];
 	char		szAddress[128];
 	char		szName[32];
@@ -2082,7 +2079,7 @@ SV_SendRes_f
 */
 static qboolean SV_SendRes_f( sv_client_t *cl )
 {
-	byte	buffer[MAX_INIT_MSG];
+	static byte	buffer[MAX_INIT_MSG];
 	sizebuf_t	msg;
 
 	if( cl->state != cs_connected )

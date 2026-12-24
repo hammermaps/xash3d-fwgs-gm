@@ -645,6 +645,24 @@ void GAME_EXPORT R_BeamKill( int deadEntity )
 
 /*
 ==============
+CL_ReadBeamEntity
+
+entity and attachment of a beam or entity light, see BEAMENT_INDEX
+==============
+*/
+int CL_ReadBeamEntity( sizebuf_t *msg )
+{
+	if( cls.net_protocol != PROTO_CURRENT )
+	{
+		// 12 bits entity, 4 bits attachment
+		const int value = (word)MSG_ReadShort( msg );
+		return BEAMENT_INDEX( value & 0xFFF, value >> 12 );
+	}
+	return MSG_ReadLong( msg );
+}
+
+/*
+==============
 CL_ParseViewBeam
 
 handle beam messages
@@ -666,14 +684,14 @@ void CL_ParseViewBeam( sizebuf_t *msg, int beamType )
 	case TE_BEAMENTS:
 		if( beamType == TE_BEAMENTS )
 		{
-			startEnt = MSG_ReadShort( msg );
-			endEnt = MSG_ReadShort( msg );
+			startEnt = CL_ReadBeamEntity( msg );
+			endEnt = CL_ReadBeamEntity( msg );
 		}
 		else
 		{
 			if( beamType == TE_BEAMENTPOINT )
 			{
-				startEnt = MSG_ReadShort( msg );
+				startEnt = CL_ReadBeamEntity( msg );
 			}
 			else
 			{
@@ -752,7 +770,7 @@ void CL_ParseViewBeam( sizebuf_t *msg, int beamType )
 		R_BeamCirclePoints( beamType, start, end, modelIndex, life, width, noise, a, speed, startFrame, frameRate, r, g, b );
 		break;
 	case TE_BEAMFOLLOW:
-		startEnt = MSG_ReadShort( msg );
+		startEnt = CL_ReadBeamEntity( msg );
 		modelIndex = MSG_ReadShort( msg );
 		life = (float)MSG_ReadByte( msg ) * 0.1f;
 		width = (float)MSG_ReadByte( msg );
@@ -763,8 +781,8 @@ void CL_ParseViewBeam( sizebuf_t *msg, int beamType )
 		R_BeamFollow( startEnt, modelIndex, life, width, r, g, b, a );
 		break;
 	case TE_BEAMRING:
-		startEnt = MSG_ReadShort( msg );
-		endEnt = MSG_ReadShort( msg );
+		startEnt = CL_ReadBeamEntity( msg );
+		endEnt = CL_ReadBeamEntity( msg );
 		modelIndex = MSG_ReadShort( msg );
 		startFrame = MSG_ReadByte( msg );
 		frameRate = (float)MSG_ReadByte( msg ) * 0.1f;

@@ -1311,7 +1311,9 @@ is potentially visible
 */
 qboolean Mod_BoxVisible( const vec3_t mins, const vec3_t maxs, const byte *visbits )
 {
-	if( !visbits || !mins || !maxs )
+	// PXWM worlds have no BSP leafs to test against, so beams and other
+	// effects would all be culled
+	if( !visbits || !mins || !maxs || ( worldmodel && worldmodel->type == mod_pxwm ))
 		return true;
 
 	int	leafList[MAX_BOX_LEAFS];
@@ -1332,7 +1334,7 @@ Mod_FindModelOrigin
 routine to detect bmodels with origin-brush
 =================
 */
-static void Mod_FindModelOrigin( const char *entities, const char *modelname, vec3_t origin )
+void Mod_FindModelOrigin( const char *entities, const char *modelname, vec3_t origin )
 {
 	if( !entities || COM_StringEmptyOrNULL( modelname ))
 		return;

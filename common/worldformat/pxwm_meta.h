@@ -57,6 +57,48 @@ typedef struct pxwm_meta_cells_s
 	uint32_t visibility_count;
 } pxwm_meta_cells_t;
 
+/* Optional HULL chunk: BSP clipping hulls, see pxwm::ClipHulls. */
+typedef struct pxwm_meta_clipplane_s
+{
+	float normal[3];
+	float dist;
+	int32_t type;
+} pxwm_meta_clipplane_t;
+
+typedef struct pxwm_meta_clipnode_s
+{
+	int32_t plane;
+	int32_t children[2];     /* >= 0 node index, < 0 CONTENTS_* */
+} pxwm_meta_clipnode_t;
+
+#define PXWM_CLIPMODEL_LIQUID		( 1u << 0 )
+#define PXWM_CLIPMODEL_CONVEYOR		( 1u << 1 )
+#define PXWM_CLIPMODEL_TRANSPARENT	( 1u << 2 )
+
+typedef struct pxwm_meta_clipmodel_s
+{
+	float mins[3];
+	float maxs[3];
+	int32_t headnode[4];
+	uint32_t flags;
+} pxwm_meta_clipmodel_t;
+
+/* source faces of the FACE chunk, sorted by the point hull node they lie on */
+typedef struct pxwm_meta_facetex_s
+{
+	char name[64];
+	uint32_t width;
+	uint32_t height;
+} pxwm_meta_facetex_t;
+
+typedef struct pxwm_meta_face_s
+{
+	uint32_t node;
+	uint32_t texture;
+	uint32_t first_vertex;
+	uint32_t vertex_count;
+} pxwm_meta_face_t;
+
 typedef struct pxwm_meta_s
 {
 	uint32_t version_major;
@@ -75,6 +117,18 @@ typedef struct pxwm_meta_s
 	char **material_names;   /* material_count entries, NUL-terminated */
 	pxwm_meta_submodel_t *submodels; /* entity-owned brush bounds, sorted by name */
 	uint32_t submodel_count;
+	pxwm_meta_clipplane_t *clip_planes; /* NULL when the map has no HULL chunk */
+	uint32_t clip_plane_count;
+	pxwm_meta_clipnode_t *clip_nodes;
+	uint32_t clip_node_count;
+	pxwm_meta_clipmodel_t *clip_models; /* index 0 is the world, N is "*N" */
+	uint32_t clip_model_count;
+	pxwm_meta_facetex_t *face_textures; /* NULL when the map has no FACE chunk */
+	uint32_t face_texture_count;
+	pxwm_meta_face_t *faces;
+	uint32_t face_count;
+	float *face_vertices;    /* face_vertex_count * 3 */
+	uint32_t face_vertex_count;
 } pxwm_meta_t;
 
 /* Random-access callback used by PXWM_MetaLoadStream. Must read exactly size

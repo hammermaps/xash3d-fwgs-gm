@@ -628,6 +628,80 @@ namespace pxwm
 			return true;
 		}
 
+		bool ValidateClipHulls(const ClipHulls &hulls, std::string &error)
+		{
+			if (hulls.models.empty())
+				return true;
+			if (hulls.planes.empty())
+				return SetError(error, "HULL chunk has no planes");
+			for (const ClipPlane &p : hulls.planes)
+			{
+				if (!std::isfinite(p.normal[0]) || !std::isfinite(p.normal[1])
+					|| !std::isfinite(p.normal[2]) || !std::isfinite(p.dist))
+					return SetError(error, "non-finite HULL plane");
+			}
+			// children always follow their parent, so trees can not contain cycles
+			const auto childValid = [&hulls](int32_t child, int64_t parent)
+			{
+				return child < 0 ? child >= -32768 : (child > parent && size_t(child) < hulls.nodes.size());
+			};
+			for (size_t i = 0; i < hulls.nodes.size(); ++i)
+			{
+				const ClipNode &n = hulls.nodes[i];
+				if (n.plane < 0 || size_t(n.plane) >= hulls.planes.size()
+					|| !childValid(n.children[0], int64_t(i)) || !childValid(n.children[1], int64_t(i)))
+					return SetError(error, "HULL node reference out of range");
+			}
+			for (const ClipModel &m : hulls.models)
+			{
+				for (int a = 0; a < 3; ++a)
+				{
+					if (!std::isfinite(m.mins[a]) || !std::isfinite(m.maxs[a]) || m.mins[a] > m.maxs[a])
+						return SetError(error, "invalid HULL model bounds");
+				}
+				for (int32_t head : m.headnode)
+				{
+					if (!childValid(head, -1))
+						return SetError(error, "HULL head node out of range");
+				}
+			}
+			return true;
+		}
+
+		bool ParseClipHullsChunk(const std::vector<uint8_t> &payload, ClipHulls &hulls, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t planes = 0, nodes = 0, models = 0, v = 0;
+			if (!hulls.models.empty())
+				return SetError(error, "duplicate HULL chunk");
+			if (!r.U32(planes) || !r.U32(nodes) || !r.U32(models))
+				return SetError(error, "truncated HULL chunk");
+			if (uint64_t(planes) * 20u + uint64_t(nodes) * 12u + uint64_t(models) * 44u != r.Remaining())
+				return SetError(error, "invalid HULL chunk size");
+			hulls.planes.resize(planes);
+			hulls.nodes.resize(nodes);
+			hulls.models.resize(models);
+			for (ClipPlane &p : hulls.planes)
+			{
+				for (float &f : p.normal) r.F32(f);
+				r.F32(p.dist);
+				r.U32(v); p.type = int32_t(v);
+			}
+			for (ClipNode &n : hulls.nodes)
+			{
+				r.U32(v); n.plane = int32_t(v);
+				for (int32_t &child : n.children) { r.U32(v); child = int32_t(v); }
+			}
+			for (ClipModel &m : hulls.models)
+			{
+				for (float &f : m.mins) r.F32(f);
+				for (float &f : m.maxs) r.F32(f);
+				for (int32_t &head : m.headnode) { r.U32(v); head = int32_t(v); }
+				r.U32(m.flags);
+			}
+			return ValidateClipHulls(hulls, error);
+		}
+
 		bool ParseAssetsChunk(const std::vector<uint8_t> &payload, std::vector<Asset> &assets,
 			const std::vector<std::string> &strings, std::string &error)
 		{
@@ -701,9 +775,10 @@ namespace pxwm
 					return SetError(error, "truncated LMAP page header");
 				if (page.width == 0 || page.height == 0 || page.width > 4096 || page.height > 4096)
 					return SetError(error, "invalid LMAP page dimensions");
-				if (page.format != 0)
+				if (page.format != kLightmapFormatLdrRgb8 && page.format != kLightmapFormatHdrRgb16f)
 					return SetError(error, "unsupported LMAP page format");
-				const uint64_t expected_size = uint64_t(page.width) * uint64_t(page.height) * 3u;
+				const uint64_t bytes_per_pixel = page.format == kLightmapFormatHdrRgb16f ? 6u : 3u;
+				const uint64_t expected_size = uint64_t(page.width) * uint64_t(page.height) * bytes_per_pixel;
 				if (expected_size > 64u * 1024u * 1024u || uint64_t(data_size) != expected_size)
 					return SetError(error, "invalid LMAP page data size");
 				if (r.Remaining() < data_size)
@@ -711,6 +786,15 @@ namespace pxwm
 				page.data.resize(data_size);
 				if (!r.Bytes(page.data.data(), data_size))
 					return SetError(error, "truncated LMAP page payload");
+				if (page.format == kLightmapFormatHdrRgb16f)
+				{
+					for (size_t i = 0; i + 1 < page.data.size(); i += 2)
+					{
+						const uint16_t half = uint16_t(page.data[i] | (uint16_t(page.data[i + 1]) << 8));
+						if (!IsValidLightmapHalf(half))
+							return SetError(error, "invalid LMAP HDR half-float value");
+					}
+				}
 				pages.push_back(std::move(page));
 			}
 			uint32_t binding_count = 0;
@@ -729,6 +813,199 @@ namespace pxwm
 			if (!r.AtEnd())
 				return SetError(error, "trailing bytes in LMAP chunk");
 			return true;
+		}
+
+		bool ReadStyles(ByteReader &r, uint8_t version, uint16_t (&styles)[4])
+		{
+			for (uint16_t &style : styles)
+			{
+				uint8_t narrow = 0;
+				if (version >= 2 ? !r.U16(style) : !r.U8(narrow))
+					return false;
+				if (version < 2)
+					style = narrow;
+			}
+			return true;
+		}
+
+		// One record per mesh of the cell, in GEOM order. Runs after all GEOM chunks.
+		// Version 1 stores the styles as bytes, version 2 as 16-bit numbers.
+		constexpr uint8_t kBakedLightingWideStyles = 2;
+
+		bool ParseBakedLightingChunk(const std::vector<uint8_t> &payload, uint8_t version, uint64_t cell_id,
+			std::vector<Mesh> &meshes, std::string &error)
+		{
+			std::vector<Mesh *> cell_meshes;
+			for (Mesh &mesh : meshes)
+				if (mesh.cell_id == cell_id) cell_meshes.push_back(&mesh);
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || count != cell_meshes.size())
+				return SetError(error, "LMUV mesh count does not match GEOM");
+			for (Mesh *mesh : cell_meshes)
+			{
+				BakedLighting &b = mesh->baked;
+				uint32_t present = 0, uv_count = 0;
+				if (!r.U32(present) || !r.U32(b.page) || !r.U32(b.deluxe_page) || !r.U32(b.hdr_page)
+					|| !ReadStyles(r, version, b.styles) || !r.U32(uv_count))
+					return SetError(error, "truncated LMUV record");
+				for (uint16_t style : b.styles)
+					if (style >= kMaxLightStyles) return SetError(error, "invalid LMUV light style");
+				b.present = present != 0;
+				if ((uv_count != 0 && uv_count != mesh->vertices.size()) || uv_count > r.Remaining() / 32)
+					return SetError(error, "invalid LMUV vertex count");
+				b.uvs.resize(size_t(uv_count) * 8);
+				for (float &f : b.uvs)
+					if (!r.F32(f)) return SetError(error, "truncated LMUV coordinates");
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in LMUV chunk");
+			return true;
+		}
+
+		bool ParseAmbientProbesChunk(const std::vector<uint8_t> &payload, World &world, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t groups = 0, probes = 0;
+			if (!r.U32(groups) || !r.U32(probes)
+				|| uint64_t(groups) * 32 + uint64_t(probes) * 30 != r.Remaining())
+				return SetError(error, "invalid AMBP chunk size");
+			world.ambient_groups.resize(groups);
+			world.ambient_probes.resize(probes);
+			for (AmbientGroup &g : world.ambient_groups)
+			{
+				for (float &f : g.mins) r.F32(f);
+				for (float &f : g.maxs) r.F32(f);
+				r.U32(g.first_probe);
+				r.U32(g.probe_count);
+			}
+			for (AmbientProbe &p : world.ambient_probes)
+			{
+				for (float &f : p.origin) r.F32(f);
+				r.Bytes(&p.color[0][0], 18);
+			}
+			return true;
+		}
+
+		bool ParseLightSourcesChunk(const std::vector<uint8_t> &payload, std::vector<LightSource> &lights, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || uint64_t(count) * 68 != r.Remaining())
+				return SetError(error, "invalid LSRC chunk size");
+			lights.resize(count);
+			for (LightSource &l : lights)
+			{
+				uint32_t submodel = 0;
+				r.U32(l.emit_type); r.U32(l.style); r.U32(l.falloff); r.U32(submodel);
+				l.submodel = int32_t(submodel);
+				for (float &f : l.origin) r.F32(f);
+				for (float &f : l.intensity) r.F32(f);
+				for (float &f : l.normal) r.F32(f);
+				r.F32(l.stopdot); r.F32(l.stopdot2); r.F32(l.fade); r.F32(l.radius);
+			}
+			return true;
+		}
+
+		bool ParseTexturesChunk(const std::vector<uint8_t> &payload, std::vector<EmbeddedTexture> &textures,
+			const std::vector<std::string> &strings, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			EmbeddedTexture tex;
+			uint32_t name_ref = 0, size = 0;
+			if (!r.U32(name_ref) || !r.U32(size) || size != r.Remaining())
+				return SetError(error, "invalid MTEX chunk size");
+			if (!CheckStringRef(strings, name_ref, tex.name, error))
+				return false;
+			tex.miptex.resize(size);
+			if (size) r.Bytes(tex.miptex.data(), size);
+			textures.push_back(std::move(tex));
+			return true;
+		}
+
+		bool ValidateSurfaceFaces(const World &world, std::string &error)
+		{
+			const SurfaceFaces &s = world.surface_faces;
+			if (s.vertices.size() % 3 != 0)
+				return SetError(error, "invalid FACE vertex array");
+			for (const SurfaceTexture &t : s.textures)
+				if (t.name.empty() || t.name.size() > 63)
+					return SetError(error, "invalid FACE texture name");
+			uint32_t last_node = 0;
+			for (const SurfaceFace &f : s.faces)
+			{
+				if (f.node >= world.clip_hulls.nodes.size() || f.node < last_node || f.texture >= s.textures.size()
+					|| f.vertex_count < 3 || uint64_t(f.first_vertex) + f.vertex_count > s.vertices.size() / 3)
+					return SetError(error, "invalid FACE reference");
+				last_node = f.node;
+			}
+			for (float v : s.vertices)
+				if (!IsFinite(v)) return SetError(error, "non-finite FACE vertex");
+			return true;
+		}
+
+		bool ParseSurfaceFacesChunk(const std::vector<uint8_t> &payload, SurfaceFaces &out, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t textures = 0, faces = 0, vertices = 0;
+			if (!out.textures.empty() || !out.faces.empty())
+				return SetError(error, "duplicate FACE chunk");
+			if (!r.U32(textures) || !r.U32(faces) || !r.U32(vertices)
+				|| uint64_t(textures) * 72u + uint64_t(faces) * 16u + uint64_t(vertices) * 12u != r.Remaining())
+				return SetError(error, "invalid FACE chunk size");
+			out.textures.resize(textures);
+			out.faces.resize(faces);
+			out.vertices.resize(size_t(vertices) * 3);
+			for (SurfaceTexture &t : out.textures)
+			{
+				char name[64];
+				r.Bytes(name, sizeof(name));
+				name[63] = 0;
+				t.name = name;
+				r.U32(t.width); r.U32(t.height);
+			}
+			for (SurfaceFace &f : out.faces)
+			{
+				r.U32(f.node); r.U32(f.texture); r.U32(f.first_vertex); r.U32(f.vertex_count);
+			}
+			for (float &v : out.vertices) r.F32(v);
+			return true;
+		}
+
+		bool ValidateBakedData(const World &world, std::string &error)
+		{
+			std::unordered_map<uint64_t, uint32_t> page_count;
+			for (const LightmapPage &page : world.lightmap_pages)
+				page_count[page.cell_id]++;
+			for (const Mesh &mesh : world.meshes)
+			{
+				const BakedLighting &b = mesh.baked;
+				if (!b.present)
+					continue;
+				auto it = page_count.find(mesh.cell_id);
+				const uint32_t pages = it != page_count.end() ? it->second : 0;
+				for (uint32_t page : { b.page, b.deluxe_page, b.hdr_page })
+					if (page != kNoLightmapPage && page >= pages)
+						return SetError(error, "baked lighting references unknown lightmap page");
+				if (b.uvs.size() != (b.page != kNoLightmapPage ? mesh.vertices.size() * 8 : 0))
+					return SetError(error, "baked lighting UV count does not match the mesh");
+				for (float f : b.uvs)
+					if (!IsFinite(f)) return SetError(error, "non-finite baked lighting UV");
+			}
+			for (const AmbientGroup &g : world.ambient_groups)
+				if (!IsFinite3f(g.mins) || !IsFinite3f(g.maxs)
+					|| uint64_t(g.first_probe) + g.probe_count > world.ambient_probes.size())
+					return SetError(error, "invalid ambient probe group");
+			for (const AmbientProbe &p : world.ambient_probes)
+				if (!IsFinite3f(p.origin)) return SetError(error, "non-finite ambient probe origin");
+			for (const LightSource &l : world.light_sources)
+				if (l.emit_type > 3 || l.style >= kMaxLightStyles || !IsFinite3f(l.origin) || !IsFinite3f(l.intensity) || !IsFinite3f(l.normal)
+					|| !IsFinite(l.stopdot) || !IsFinite(l.stopdot2) || !IsFinite(l.fade) || !IsFinite(l.radius))
+					return SetError(error, "invalid light source");
+			for (const EmbeddedTexture &t : world.textures)
+				if (t.name.empty() || t.miptex.size() < 40)
+					return SetError(error, "invalid embedded texture");
+			return ValidateSurfaceFaces(world, error);
 		}
 
 		bool FindCell(const std::vector<Cell> &cells, uint64_t id, const Cell **out)
@@ -926,6 +1203,12 @@ namespace pxwm
 		case kChunkPatches:
 		case kChunkAssets:
 		case kChunkCubemaps:
+		case kChunkClipHulls:
+		case kChunkBakedLighting:
+		case kChunkAmbientProbes:
+		case kChunkTextures:
+		case kChunkLightSources:
+		case kChunkSurfaceFaces:
 			return true;
 		default:
 			return false;
@@ -1166,10 +1449,20 @@ namespace pxwm
 		{
 			if (page.width == 0 || page.height == 0 || page.width > 4096 || page.height > 4096)
 				return SetError(error, "invalid lightmap page dimensions");
-			if (page.format != 0)
+			if (page.format != kLightmapFormatLdrRgb8 && page.format != kLightmapFormatHdrRgb16f)
 				return SetError(error, "unsupported lightmap page format");
-			if (page.data.size() != size_t(page.width) * size_t(page.height) * 3u)
+			const size_t bytes_per_pixel = page.format == kLightmapFormatHdrRgb16f ? 6u : 3u;
+			if (page.data.size() != size_t(page.width) * size_t(page.height) * bytes_per_pixel)
 				return SetError(error, "invalid lightmap page data size");
+			if (page.format == kLightmapFormatHdrRgb16f)
+			{
+				for (size_t i = 0; i + 1 < page.data.size(); i += 2)
+				{
+					const uint16_t half = uint16_t(page.data[i] | (uint16_t(page.data[i + 1]) << 8));
+					if (!IsValidLightmapHalf(half))
+						return SetError(error, "invalid lightmap HDR half-float value");
+				}
+			}
 		}
 		for (const LightmapBinding &b : world.lightmap_bindings)
 		{
@@ -1223,6 +1516,8 @@ namespace pxwm
 					return SetError(error, "duplicate cell in visibility list");
 			}
 		}
+		if (!ValidateBakedData(world, error))
+			return false;
 		for (const RawChunk &raw : world.unknown_chunks)
 		{
 			if (raw.info.type == 0)
@@ -1323,7 +1618,8 @@ namespace pxwm
 					return SetError(error, "unsupported required chunk version");
 				continue;
 			}
-			if (known && info.version_major != kVersionMajor)
+			const bool wide_styles = info.type == kChunkBakedLighting && info.version_major == kBakedLightingWideStyles;
+			if (known && info.version_major != kVersionMajor && !wide_styles)
 			{
 				if (info.required())
 					return SetError(error, "unsupported required chunk major version");
@@ -1540,10 +1836,33 @@ namespace pxwm
 				if (!ParseCubemapsChunk(c.payload, parsed.cubemaps, error))
 					return false;
 				break;
+			case kChunkClipHulls:
+				if (!ParseClipHullsChunk(c.payload, parsed.clip_hulls, error))
+					return false;
+				break;
+			case kChunkAmbientProbes:
+				if (!ParseAmbientProbesChunk(c.payload, parsed, error))
+					return false;
+				break;
+			case kChunkLightSources:
+				if (!ParseLightSourcesChunk(c.payload, parsed.light_sources, error))
+					return false;
+				break;
+			case kChunkSurfaceFaces:
+				if (!ParseSurfaceFacesChunk(c.payload, parsed.surface_faces, error))
+					return false;
+				break;
+			case kChunkTextures:
+				if (!ParseTexturesChunk(c.payload, parsed.textures, parsed.strings, error))
+					return false;
+				break;
 			default:
 				break;
 			}
 		}
+		for (const DecodedChunk &c : chunks)
+			if (c.info.type == kChunkBakedLighting && !ParseBakedLightingChunk(c.payload, c.info.version_major, c.info.cell_id, parsed.meshes, error))
+				return false;
 		if (!ValidateWorld(parsed, error))
 			return false;
 		out = std::move(parsed);
@@ -1637,6 +1956,7 @@ namespace pxwm
 			};
 			for (const Material &m : world.materials) { addString(m.name); addString(m.base_texture); }
 			for (const Asset &a : world.assets) addString(a.path);
+			for (const EmbeddedTexture &t : world.textures) addString(t.name);
 			for (const Entity &e : world.entities)
 			{
 				addString(e.classname);
@@ -1728,6 +2048,34 @@ namespace pxwm
 			}
 			addChunk(kChunkCubemaps, 0, 1, 0, kGlobalCellId, std::move(w.data));
 		}
+		if (!world.clip_hulls.models.empty())
+		{
+			if (!ValidateClipHulls(world.clip_hulls, error))
+				return false;
+			ByteWriter w;
+			w.U32(uint32_t(world.clip_hulls.planes.size()));
+			w.U32(uint32_t(world.clip_hulls.nodes.size()));
+			w.U32(uint32_t(world.clip_hulls.models.size()));
+			for (const ClipPlane &p : world.clip_hulls.planes)
+			{
+				for (float f : p.normal) w.F32(f);
+				w.F32(p.dist);
+				w.U32(uint32_t(p.type));
+			}
+			for (const ClipNode &n : world.clip_hulls.nodes)
+			{
+				w.U32(uint32_t(n.plane));
+				for (int32_t child : n.children) w.U32(uint32_t(child));
+			}
+			for (const ClipModel &m : world.clip_hulls.models)
+			{
+				for (float f : m.mins) w.F32(f);
+				for (float f : m.maxs) w.F32(f);
+				for (int32_t head : m.headnode) w.U32(uint32_t(head));
+				w.U32(m.flags);
+			}
+			addChunk(kChunkClipHulls, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
 		// Group meshes/colliders by cell id in deterministic order.
 		std::map<uint64_t, std::vector<const Mesh *>> meshes_by_cell;
 		for (const Mesh &m : world.meshes) meshes_by_cell[m.cell_id].push_back(&m);
@@ -1765,6 +2113,19 @@ namespace pxwm
 		std::set<uint64_t> lmap_cells;
 		for (const auto &kv : bindings_by_cell) lmap_cells.insert(kv.first);
 		for (const LightmapPage &page : world.lightmap_pages) lmap_cells.insert(page.cell_id);
+		bool has_lmap_ldr = false;
+		bool has_lmap_hdr = false;
+		for (const LightmapPage &page : world.lightmap_pages)
+		{
+			if (page.format == kLightmapFormatHdrRgb16f)
+				has_lmap_hdr = true;
+			else
+				has_lmap_ldr = true;
+		}
+		if (has_lmap_ldr)
+			features_optional |= kFeatureLightmapLdr;
+		if (has_lmap_hdr)
+			features_optional |= kFeatureLightmapHdr;
 		if (!lmap_cells.empty())
 		{
 			for (uint64_t cell_id : lmap_cells)
@@ -1798,7 +2159,6 @@ namespace pxwm
 					w.F32(b->uv_max[0]);
 					w.F32(b->uv_max[1]);
 				}
-				features_optional |= kFeatureLightmapLdr;
 				addChunk(kChunkLightmaps, 0, 1, 0, cell_id, std::move(w.data));
 			}
 		}
@@ -1829,6 +2189,105 @@ namespace pxwm
 			}
 			features_optional |= kFeatureVisibilityCells;
 			addChunk(kChunkVisibility, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		for (const auto &kv : meshes_by_cell)
+		{
+			bool any = false;
+			uint8_t version = 1;
+			for (const Mesh *mesh : kv.second)
+			{
+				any |= mesh->baked.present;
+				for (uint16_t style : mesh->baked.styles)
+				{
+					if (style >= kMaxLightStyles)
+						return SetError(error, "invalid baked light style");
+					if (style > kNoLightStyle)
+						version = kBakedLightingWideStyles; // keeps other files readable for older versions
+				}
+			}
+			if (!any)
+				continue;
+			ByteWriter w;
+			w.U32(uint32_t(kv.second.size()));
+			for (const Mesh *mesh : kv.second)
+			{
+				const BakedLighting &b = mesh->baked;
+				w.U32(b.present ? 1 : 0);
+				w.U32(b.page);
+				w.U32(b.deluxe_page);
+				w.U32(b.hdr_page);
+				for (uint16_t style : b.styles)
+				{
+					if (version == kBakedLightingWideStyles) w.U16(style);
+					else w.U8(uint8_t(style));
+				}
+				w.U32(uint32_t(b.uvs.size() / 8));
+				for (float f : b.uvs) w.F32(f);
+			}
+			addChunk(kChunkBakedLighting, 0, version, 0, kv.first, std::move(w.data));
+		}
+		if (!world.ambient_groups.empty())
+		{
+			ByteWriter w;
+			w.U32(uint32_t(world.ambient_groups.size()));
+			w.U32(uint32_t(world.ambient_probes.size()));
+			for (const AmbientGroup &g : world.ambient_groups)
+			{
+				for (float f : g.mins) w.F32(f);
+				for (float f : g.maxs) w.F32(f);
+				w.U32(g.first_probe);
+				w.U32(g.probe_count);
+			}
+			for (const AmbientProbe &p : world.ambient_probes)
+			{
+				for (float f : p.origin) w.F32(f);
+				w.Bytes(&p.color[0][0], 18);
+			}
+			addChunk(kChunkAmbientProbes, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		if (!world.light_sources.empty())
+		{
+			ByteWriter w;
+			w.U32(uint32_t(world.light_sources.size()));
+			for (const LightSource &l : world.light_sources)
+			{
+				w.U32(l.emit_type); w.U32(l.style); w.U32(l.falloff); w.U32(uint32_t(l.submodel));
+				for (float f : l.origin) w.F32(f);
+				for (float f : l.intensity) w.F32(f);
+				for (float f : l.normal) w.F32(f);
+				w.F32(l.stopdot); w.F32(l.stopdot2); w.F32(l.fade); w.F32(l.radius);
+			}
+			addChunk(kChunkLightSources, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		if (!world.surface_faces.faces.empty())
+		{
+			const SurfaceFaces &s = world.surface_faces;
+			ByteWriter w;
+			w.U32(uint32_t(s.textures.size()));
+			w.U32(uint32_t(s.faces.size()));
+			w.U32(uint32_t(s.vertices.size() / 3));
+			for (const SurfaceTexture &t : s.textures)
+			{
+				char name[64] = {};
+				std::memcpy(name, t.name.data(), std::min<size_t>(t.name.size(), 63));
+				w.Bytes(name, sizeof(name));
+				w.U32(t.width);
+				w.U32(t.height);
+			}
+			for (const SurfaceFace &f : s.faces)
+			{
+				w.U32(f.node); w.U32(f.texture); w.U32(f.first_vertex); w.U32(f.vertex_count);
+			}
+			for (float v : s.vertices) w.F32(v);
+			addChunk(kChunkSurfaceFaces, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		for (const EmbeddedTexture &t : world.textures)
+		{
+			ByteWriter w;
+			w.U32(StringRef(string_lookup, t.name));
+			w.U32(uint32_t(t.miptex.size()));
+			w.Bytes(t.miptex.data(), t.miptex.size());
+			addChunk(kChunkTextures, 0, 1, 0, kGlobalCellId, std::move(w.data));
 		}
 		for (const RawChunk &raw : world.unknown_chunks)
 		{
@@ -2032,6 +2491,11 @@ namespace pxwm
 		if (!world.lightmap_bindings.empty() || !world.lightmap_pages.empty())
 		{
 			s << "lightmap_pages=" << world.lightmap_pages.size() << " lightmap_bindings=" << world.lightmap_bindings.size() << "\n";
+			for (const LightmapPage &page : world.lightmap_pages)
+				s << "  lightmap_page cell=" << (page.cell_id == kGlobalCellId ? std::string("global") : std::to_string(page.cell_id))
+					<< " index=" << page.local_index << " size=" << page.width << "x" << page.height
+					<< " format=" << (page.format == kLightmapFormatHdrRgb16f ? "rgb16f" : "rgb8")
+					<< " bytes=" << page.data.size() << "\n";
 			for (const LightmapBinding &b : world.lightmap_bindings)
 				s << "  lightmap cell=" << (b.cell_id == kGlobalCellId ? std::string("global") : std::to_string(b.cell_id))
 					<< " material=" << b.material_id << " page=" << b.page_index

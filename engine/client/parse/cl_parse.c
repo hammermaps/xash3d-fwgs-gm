@@ -393,7 +393,7 @@ qboolean CL_RequestMissingResources( void )
 
 void CL_BatchResourceRequest( qboolean initialize )
 {
-	byte data[MAX_INIT_MSG];
+	static byte data[MAX_INIT_MSG];
 	sizebuf_t msg;
 	qboolean done_downloading = true;
 
@@ -693,7 +693,7 @@ CL_ParseResourceRequest
 */
 void CL_SendResourceList( const resource_t *list, int count )
 {
-	byte buffer[MAX_INIT_MSG];
+	static byte buffer[MAX_INIT_MSG];
 	sizebuf_t sbuf;
 
 	MSG_Init( &sbuf, "ResourceBlock", buffer, sizeof( buffer ));
@@ -1252,6 +1252,8 @@ static void CL_ParseLightStyle( sizebuf_t *msg, connprotocol_t proto )
 	float f = cl.mtime[0];
 
 	int style = MSG_ReadByte( msg );
+	if( style == LIGHTSTYLE_ESCAPE && proto == PROTO_CURRENT )
+		style = MSG_ReadWord( msg );
 	const char *s = MSG_ReadString( msg );
 	if( !COM_IsGoldSrcProtocol( proto ) && proto != PROTO_QUAKE )
 		f = MSG_ReadFloat( msg );

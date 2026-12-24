@@ -3543,7 +3543,7 @@ void CL_ProcessFile( qboolean successfully_received, const char *filename )
 
 		if( cl.resourcesneeded.pNext == &cl.resourcesneeded )
 		{
-			byte	msg_buf[MAX_INIT_MSG];
+			static byte	msg_buf[MAX_INIT_MSG];
 			sizebuf_t msg;
 
 			MSG_Init( &msg, "Resource Registration", msg_buf, sizeof( msg_buf ));

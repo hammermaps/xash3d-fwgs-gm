@@ -2095,7 +2095,7 @@ void CL_ParseTempEntity( sizebuf_t *msg, connprotocol_t proto )
 		dl->decay = (float)(MSG_ReadByte( pbuf ) * 10.0f);
 		break;
 	case TE_ELIGHT:
-		dl = CL_AllocElight( MSG_ReadShort( pbuf ));
+		dl = CL_AllocElight( CL_ReadBeamEntity( pbuf ));
 		dl->origin[0] = MSG_ReadCoord( pbuf );
 		dl->origin[1] = MSG_ReadCoord( pbuf );
 		dl->origin[2] = MSG_ReadCoord( pbuf );

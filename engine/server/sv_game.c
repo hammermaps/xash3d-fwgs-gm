@@ -1768,6 +1768,10 @@ static edict_t* GAME_EXPORT pfnFindClientInPVS( edict_t *pEdict )
 		VectorAdd( pEdict->v.origin, pEdict->v.view_ofs, view );
 	}
 
+	// no leafs in PXWM worlds, the client is always a candidate
+	if( sv.worldmodel->type == mod_pxwm )
+		return pClient;
+
 	leaf = Mod_PointInLeaf( view, sv.worldmodel->nodes, sv.worldmodel );
 
 	if( CHECKVISBIT( clientpvs, leaf->cluster ))

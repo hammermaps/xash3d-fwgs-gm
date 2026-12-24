@@ -1327,7 +1327,7 @@ static void R_StudioEntityLight( alight_t *lightinfo )
 		if( el->die < g_studio.time || el->radius <= 0.0f )
 			continue;
 
-		if(( el->key & 0xFFF ) == ent->index )
+		if(( el->key & 0xFFFF ) == ent->index )
 		{
 			int	att = (el->key >> 12) & 0xF;
 

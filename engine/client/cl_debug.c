@@ -198,7 +198,7 @@ void CL_ReplayBufferDat_f( void )
 {
 	file_t *f = FS_Open( Cmd_Argv( 1 ), "rb", true );
 	sizebuf_t msg;
-	char buffer[NET_MAX_MESSAGE];
+	static char buffer[NET_MAX_MESSAGE];
 	int starting_count, current_count, protocol;
 	fs_offset_t len;
 

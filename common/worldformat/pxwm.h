@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,6 +65,12 @@ namespace pxwm
 		kChunkPatches = FourCC('P', 'A', 'T', 'C'),
 		kChunkAssets = FourCC('A', 'S', 'E', 'T'),
 		kChunkCubemaps = FourCC('C', 'U', 'B', 'E'),
+		kChunkClipHulls = FourCC('H', 'U', 'L', 'L'),
+		kChunkBakedLighting = FourCC('L', 'M', 'U', 'V'),
+		kChunkAmbientProbes = FourCC('A', 'M', 'B', 'P'),
+		kChunkTextures = FourCC('M', 'T', 'E', 'X'),
+		kChunkSurfaceFaces = FourCC('F', 'A', 'C', 'E'),
+		kChunkLightSources = FourCC('L', 'S', 'R', 'C'),
 	};
 
 	enum ChunkFlags : uint16_t
@@ -188,6 +195,25 @@ namespace pxwm
 		float bounds_max[3] = { 0, 0, 0 };
 	};
 
+	// Lightmap placement of one mesh. Pages index the LMAP pages of the same cell;
+	// every vertex has one UV pair per lightstyle slot.
+	constexpr uint32_t kNoLightmapPage = 0xffffffffu;
+
+	// Styles are entity-controlled brightness values. 255 marks a free slot as in
+	// BSP30 and is never assigned to a light, larger numbers are valid.
+	constexpr uint16_t kNoLightStyle = 255;
+	constexpr uint32_t kMaxLightStyles = 4096;
+
+	struct BakedLighting
+	{
+		bool present = false;
+		uint32_t page = kNoLightmapPage; // LDR RGB8 color, same encoding as BSP30 LUMP_LIGHTING
+		uint32_t deluxe_page = kNoLightmapPage; // RGB8 tangent-space light direction
+		uint32_t hdr_page = kNoLightmapPage; // RGB16F linear radiance
+		uint16_t styles[4] = { kNoLightStyle, kNoLightStyle, kNoLightStyle, kNoLightStyle };
+		std::vector<float> uvs; // 8 floats per vertex, empty without pages
+	};
+
 	struct Mesh
 	{
 		uint64_t cell_id = kGlobalCellId;
@@ -195,6 +221,7 @@ namespace pxwm
 		std::vector<Vertex> vertices;
 		std::vector<uint32_t> indices;
 		std::vector<Submesh> submeshes;
+		BakedLighting baked; // optional LMUV chunk
 	};
 
 	enum CollisionKind : uint32_t
@@ -248,14 +275,124 @@ namespace pxwm
 		float sh[9][3] = {}; // real orthonormal SH9 incoming radiance, RGB
 	};
 
+	// Ambient cubes grouped by the convex space (compiler leaf) they belong to.
+	struct AmbientProbe
+	{
+		float origin[3] = { 0, 0, 0 };
+		uint8_t color[6][3] = {}; // +x -x +y -y +z -z
+	};
+
+	struct AmbientGroup
+	{
+		float mins[3] = { 0, 0, 0 };
+		float maxs[3] = { 0, 0, 0 };
+		uint32_t first_probe = 0;
+		uint32_t probe_count = 0;
+	};
+
+	// Direct light source as seen by the light compiler.
+	struct LightSource
+	{
+		uint32_t emit_type = 0; // 0 surface, 1 point, 2 spotlight, 3 skylight
+		uint32_t style = 0;
+		uint32_t falloff = 0;
+		int32_t submodel = 0;
+		float origin[3] = { 0, 0, 0 };
+		float intensity[3] = { 0, 0, 0 };
+		float normal[3] = { 0, 0, 0 };
+		float stopdot = 0;
+		float stopdot2 = 0;
+		float fade = 0;
+		float radius = 0;
+	};
+
+	// Texture stored inside the map: WAD3 miptex lump (header, 4 mips, palette).
+	struct EmbeddedTexture
+	{
+		std::string name;
+		std::vector<uint8_t> miptex;
+	};
+
+	constexpr uint32_t kMaterialFullbright = 1u << 0; // emits light, drawn without lightmap
+
+	constexpr uint32_t kLightmapFormatLdrRgb8 = 0;
+	constexpr uint32_t kLightmapFormatHdrRgb16f = 1;
+
+	// Nonnegative finite binary16 used by HDR LMAP pages. Radiance above the
+	// representable range saturates to 65504; negative/NaN/Inf inputs encode to 0.
+	inline uint16_t EncodeLightmapHalf(float value) noexcept
+	{
+		if (!(value > 0.0f))
+			return 0;
+		if (value >= 65504.0f)
+			return 0x7bff;
+		uint32_t bits = 0;
+		static_assert(sizeof(float) == sizeof(uint32_t), "IEEE float required");
+		std::memcpy(&bits, &value, sizeof(bits));
+		const int exponent = int((bits >> 23) & 255) - 127;
+		if (exponent < -25)
+			return 0;
+		uint32_t mantissa = bits & 0x7fffff;
+		if (exponent < -14)
+		{
+			mantissa |= 0x800000;
+			const unsigned shift = unsigned(-exponent - 1);
+			return uint16_t((mantissa + ((1u << (shift - 1)) - 1) + ((mantissa >> shift) & 1)) >> shift);
+		}
+		const uint32_t half = (uint32_t(exponent + 15) << 10) | (mantissa >> 13);
+		const uint32_t remainder = mantissa & 0x1fff;
+		return uint16_t(half + (remainder > 0x1000 || (remainder == 0x1000 && (half & 1))));
+	}
+
+	inline bool IsValidLightmapHalf(uint16_t value) noexcept
+	{
+		return value <= 0x7bff; // nonnegative finite binary16
+	}
+
+	inline float DecodeLightmapHalf(uint16_t value) noexcept
+	{
+		const uint32_t sign = uint32_t(value & 0x8000) << 16;
+		uint32_t exponent = (value >> 10) & 0x1f;
+		uint32_t mantissa = value & 0x3ff;
+		uint32_t bits;
+		if (exponent == 0)
+		{
+			if (mantissa == 0)
+				bits = sign;
+			else
+			{
+				exponent = 113;
+				while ((mantissa & 0x400) == 0)
+				{
+					mantissa <<= 1;
+					--exponent;
+				}
+				mantissa &= 0x3ff;
+				bits = sign | (exponent << 23) | (mantissa << 13);
+			}
+		}
+		else if (exponent == 31)
+			bits = sign | 0x7f800000u | (mantissa << 13);
+		else
+			bits = sign | ((exponent + 112) << 23) | (mantissa << 13);
+		float result = 0.0f;
+		std::memcpy(&result, &bits, sizeof(result));
+		return result;
+	}
+
 	struct LightmapPage
 	{
 		uint64_t cell_id = kGlobalCellId;
 		uint32_t local_index = 0; // page index within its LMAP cell chunk
 		uint32_t width = 0;
 		uint32_t height = 0;
-		uint32_t format = 0; // 0 = RGB8 LDR page
-		std::vector<uint8_t> data; // width * height * 3 bytes for RGB8
+		uint32_t format = kLightmapFormatLdrRgb8; // RGB8 LDR or RGB16F HDR page
+		std::vector<uint8_t> data; // width * height * (3 bytes LDR or 6 bytes HDR)
+
+		size_t BytesPerPixel() const
+		{
+			return format == kLightmapFormatHdrRgb16f ? 6u : 3u;
+		}
 	};
 
 	struct LightmapBinding
@@ -288,6 +425,68 @@ namespace pxwm
 		uint32_t size = 256;
 	};
 
+	// Optional BSP clipping hulls (HULL chunk). They let the engine run its
+	// regular hull traces, triggers and content queries without PhysX; maps
+	// without the chunk fall back to the triangle collision path.
+	struct ClipPlane
+	{
+		float normal[3] = { 0, 0, 1 };
+		float dist = 0;
+		int32_t type = 0;
+	};
+
+	struct ClipNode
+	{
+		int32_t plane = 0;
+		int32_t children[2] = { -1, -1 }; // >= 0 later node index, < 0 CONTENTS_*
+	};
+
+	enum ClipModelFlags : uint32_t
+	{
+		kClipModelLiquid = 1u << 0,
+		kClipModelConveyor = 1u << 1,
+		kClipModelTransparent = 1u << 2,
+	};
+
+	struct ClipModel
+	{
+		float mins[3] = { 0, 0, 0 };
+		float maxs[3] = { 0, 0, 0 };
+		int32_t headnode[4] = { -1, -1, -1, -1 }; // point, human, large, head hull
+		uint32_t flags = 0;
+	};
+
+	struct ClipHulls
+	{
+		std::vector<ClipPlane> planes;
+		std::vector<ClipNode> nodes;
+		std::vector<ClipModel> models; // index 0 is the world, N is "*N"
+	};
+
+	// Optional source faces (FACE chunk), linked to the nodes of the point hull.
+	// Game code asks the engine for the texture at an impact point with them.
+	struct SurfaceTexture
+	{
+		std::string name;	// up to 63 characters
+		uint32_t width = 0;
+		uint32_t height = 0;
+	};
+
+	struct SurfaceFace
+	{
+		uint32_t node = 0;	// index into ClipHulls::nodes, ascending
+		uint32_t texture = 0;
+		uint32_t first_vertex = 0;
+		uint32_t vertex_count = 0;
+	};
+
+	struct SurfaceFaces
+	{
+		std::vector<SurfaceTexture> textures;
+		std::vector<SurfaceFace> faces;
+		std::vector<float> vertices; // xyz in world space
+	};
+
 	struct ChunkRecord
 	{
 		ChunkInfo info;
@@ -314,10 +513,16 @@ namespace pxwm
 		std::vector<Light> lights;
 		std::vector<Asset> assets; // optional ASET asset manifest
 		std::vector<LightProbe> light_probes; // optional LPRB SH9 probes
-		std::vector<LightmapPage> lightmap_pages; // optional LMAP LDR pages
+		std::vector<LightmapPage> lightmap_pages; // optional LMAP LDR/HDR pages
 		std::vector<LightmapBinding> lightmap_bindings; // optional LMAP submesh bindings
 		std::vector<CellVisibility> visibility; // optional VISI chunk per-cell lists
 		std::vector<Cubemap> cubemaps; // optional CUBE reflection probes
+		ClipHulls clip_hulls; // optional HULL clipping hulls
+		SurfaceFaces surface_faces; // optional FACE source faces
+		std::vector<AmbientProbe> ambient_probes; // optional AMBP model lighting
+		std::vector<AmbientGroup> ambient_groups;
+		std::vector<LightSource> light_sources; // optional LSRC direct lights
+		std::vector<EmbeddedTexture> textures; // optional MTEX embedded textures
 		std::vector<RawChunk> unknown_chunks; // unknown optional chunks preserved by tools
 		std::vector<ChunkRecord> source_chunks; // metadata of parsed file, not serialized directly
 	};

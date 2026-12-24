@@ -1174,7 +1174,7 @@ qboolean Netchan_CopyNormalFragments( netchan_t *chan, sizebuf_t *msg, size_t *l
 	}
 	else if( chan->use_lzss && LZSS_IsCompressed( MSG_GetData( msg ), size ))
 	{
-		byte buf[NET_MAX_MESSAGE];
+		static byte buf[NET_MAX_MESSAGE];
 		uint uDecompressedLen = LZSS_GetActualSize( MSG_GetData( msg ), size );
 
 		if( uDecompressedLen == 0 || uDecompressedLen > sizeof( buf ))
@@ -1516,7 +1516,7 @@ A 0 length will still generate a packet and deal with the reliable messages.
 */
 void Netchan_TransmitBits( netchan_t *chan, int length, const byte *data )
 {
-	byte	send_buf[NET_MAX_MESSAGE];
+	static byte	send_buf[NET_MAX_MESSAGE];
 	qboolean	send_reliable_fragment;
 	qboolean	send_reliable;
 	sizebuf_t	send;

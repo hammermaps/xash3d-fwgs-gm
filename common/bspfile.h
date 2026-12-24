@@ -680,7 +680,7 @@ typedef struct
 	int32_t	texinfo;
 
 	// lighting info
-	uint8_t	styles[MAXLIGHTMAPS];
+	uint16_t	styles[MAXLIGHTMAPS];		// PXWM maps use more than 255 styles
 	int32_t	lightofs;			// start of [numstyles*surfsize] samples
 } dface32_t;
 

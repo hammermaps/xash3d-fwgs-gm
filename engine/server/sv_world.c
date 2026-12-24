@@ -189,7 +189,7 @@ static hull_t *SV_HullForBsp( edict_t *ent, const vec3_t mins, const vec3_t maxs
 	if( !model || ( model->type != mod_brush && model->type != mod_pxwm ))
 		Host_Error( "Entity %i (%s) SOLID_BSP with a non bsp model %s\n", NUM_FOR_EDICT( ent ), SV_ClassName( ent ), SV_GetString( ent->v.model ));
 
-	if( model->type == mod_pxwm )
+	if( Mod_IsHullless( model ))
 	{
 		// PXWM collision is handled by the server/PhysX adapter; keep the
 		// engine hull path non-fatal for worldspawn and entity linking.
@@ -800,6 +800,11 @@ int SV_TruePointContents( const vec3_t p )
 	// get base contents from world
 	cont = PM_HullPointContents( &sv.worldmodel->hulls[0], 0, p );
 
+	// PXWM world models have no BSP clipnodes; an empty hull reports
+	// CONTENTS_NONE (0), which outranks water in RankForContents.
+	if( cont == CONTENTS_NONE )
+		cont = CONTENTS_EMPTY;
+
 	// check all water entities
 	SV_WaterLinks( p, &cont, sv_areanodes );
 
@@ -849,6 +854,14 @@ void SV_ClipMoveToEntity( edict_t *ent, const vec3_t start, vec3_t mins, vec3_t 
 	PM_InitTrace( trace, end );
 
 	model = SV_ModelHandle( ent->v.modelindex );
+
+	if( model && Mod_IsHullless( model ) && svgame.physFuncs.ClipMoveToEntity != NULL )
+	{
+		// no clipping hulls in this map; route world and entity brush traces
+		// through the PhysX sweep path just like SOLID_CUSTOM/pmove traces.
+		svgame.physFuncs.ClipMoveToEntity( ent, start, mins, maxs, end, trace );
+		return;
+	}
 
 	if( model && model->type == mod_studio )
 	{
@@ -1418,7 +1431,7 @@ msurface_t *GAME_EXPORT SV_TraceSurface( edict_t *ent, const vec3_t start, const
 	vec3_t		offset;
 
 	bmodel = SV_ModelHandle( ent->v.modelindex );
-	if( !bmodel || bmodel->type != mod_brush )
+	if( !bmodel || ( bmodel->type != mod_brush && !Mod_PxwmHasSurfaces( bmodel )))
 		return NULL;
 
 	hull = SV_HullForBsp( ent, vec3_origin, vec3_origin, offset );
@@ -1433,6 +1446,9 @@ msurface_t *GAME_EXPORT SV_TraceSurface( edict_t *ent, const vec3_t start, const
 		Matrix4x4_VectorITransform( matrix, start, start_l );
 		Matrix4x4_VectorITransform( matrix, end, end_l );
 	}
+
+	if( Mod_PxwmHasSurfaces( bmodel ))
+		return Mod_PxwmTraceSurface( bmodel, start_l, end_l );
 
 	return PM_RecursiveSurfCheck( bmodel, &bmodel->nodes[hull->firstclipnode], start_l, end_l );
 }
@@ -1597,6 +1613,25 @@ static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec
 
 /*
 ==================
+SV_WriteLightStyle
+
+==================
+*/
+void SV_WriteLightStyle( sizebuf_t *msg, int style )
+{
+	MSG_BeginServerCmd( msg, svc_lightstyle );
+	if( style >= LIGHTSTYLE_ESCAPE )
+	{
+		MSG_WriteByte( msg, LIGHTSTYLE_ESCAPE );
+		MSG_WriteWord( msg, style );
+	}
+	else MSG_WriteByte( msg, style );
+	MSG_WriteString( msg, sv.lightstyles[style].pattern );
+	MSG_WriteFloat( msg, sv.lightstyles[style].time );
+}
+
+/*
+==================
 SV_SetLightStyle
 
 needs to get correct working SV_LightPoint
@@ -1623,10 +1658,7 @@ void SV_SetLightStyle( int style, const char* s, float f )
 	if( sv.state != ss_active ) return;
 
 	// tell the clients about changed lightstyle
-	MSG_BeginServerCmd( &sv.reliable_datagram, svc_lightstyle );
-	MSG_WriteByte( &sv.reliable_datagram, style );
-	MSG_WriteString( &sv.reliable_datagram, sv.lightstyles[style].pattern );
-	MSG_WriteFloat( &sv.reliable_datagram, sv.lightstyles[style].time );
+	SV_WriteLightStyle( &sv.reliable_datagram, style );
 }
 
 /*

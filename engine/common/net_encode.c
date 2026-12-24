@@ -560,6 +560,8 @@ static qboolean Delta_AddField( delta_info_t *dt, const char *pName, int flags, 
 		if( !Q_strcmp( pField->name, pName ))
 		{
 			// update existed field
+			if( pField->size == sizeof( int ) && FBitSet( flags, DT_SHORT ))
+				flags = ( flags & ~DT_SHORT ) | DT_INTEGER; // a delta.lst made for a smaller field
 			pField->flags = flags;
 			pField->bits = bits;
 			pField->multiplier = mul;
@@ -589,6 +591,8 @@ static qboolean Delta_AddField( delta_info_t *dt, const char *pName, int flags, 
 	// copy info to new field
 	pField->name = pFieldInfo->name;
 	pField->offset = pFieldInfo->offset;
+	if( pFieldInfo->size == sizeof( int ) && FBitSet( flags, DT_SHORT ))
+		flags = ( flags & ~DT_SHORT ) | DT_INTEGER;
 	pField->size = pFieldInfo->size;
 	pField->flags = flags;
 	pField->bits = bits;

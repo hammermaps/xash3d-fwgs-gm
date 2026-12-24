@@ -656,16 +656,18 @@ PM_TruePointContents
 */
 int PM_TruePointContents( playermove_t *pmove, const vec3_t p )
 {
-	hull_t	*hull = &pmove->physents[0].model->hulls[0];
+	model_t *world = pmove->physents[0].model;
 
-	if( hull )
-	{
-		return PM_HullPointContents( hull, hull->firstclipnode, p );
-	}
-	else
-	{
+	// PXWM world physents have no collision model; they carry world-space
+	// bounds only, so there is no BSP hull to query.
+	if( !world )
 		return CONTENTS_EMPTY;
-	}
+
+	hull_t *hull = &world->hulls[0];
+	int cont = PM_HullPointContents( hull, hull->firstclipnode, p );
+	// PXWM world models have no BSP clipnodes; their empty hull reports
+	// CONTENTS_NONE (0), which would mask water entities.
+	return ( cont == CONTENTS_NONE ) ? CONTENTS_EMPTY : cont;
 }
 
 /*
@@ -677,11 +679,20 @@ PM_PointContents
 int PM_PointContents( playermove_t *pmove, const vec3_t p )
 {
 	// sanity check
-	if( !p || !pmove->physents[0].model )
+	if( !p )
 		return CONTENTS_NONE;
 
-	// get base contents from world
-	int contents = PM_HullPointContents( &pmove->physents[0].model->hulls[0], 0, p );
+	// get base contents from world. PXWM world physents have no model, so
+	// treat them as empty and let the special water/liquid physents decide.
+	int contents = CONTENTS_EMPTY;
+	if( pmove->physents[0].model )
+	{
+		contents = PM_HullPointContents( &pmove->physents[0].model->hulls[0], 0, p );
+		// PXWM world models have no BSP clipnodes; an empty hull reports
+		// CONTENTS_NONE (0), which outranks water in RankForContents.
+		if( contents == CONTENTS_NONE )
+			contents = CONTENTS_EMPTY;
+	}
 
 	for( int i = 1; i < pmove->numphysent; i++ )
 	{

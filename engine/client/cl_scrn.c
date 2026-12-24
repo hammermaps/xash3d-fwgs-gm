@@ -129,12 +129,13 @@ void SCR_DrawPos( void )
 	Q_snprintf( msg, MAX_SYSPATH,
 		"pos: %.2f %.2f %.2f\n"
 		"ang: %.2f %.2f %.2f\n"
-		"velocity: %.2f",
+		"velocity: %.2f\n"
+		"fov: %.1f",
 		cl.simorg[0], cl.simorg[1], cl.simorg[2],
 		// should we use entity angles or viewangles?
 		// view isn't always bound to player
 		ent->angles[0], ent->angles[1], ent->angles[2],
-		speed );
+		speed, cl.local.scr_fov );
 
 	MakeRGBA( color, 255, 255, 255, 255 );
 
