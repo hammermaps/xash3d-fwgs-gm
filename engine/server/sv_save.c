@@ -34,7 +34,9 @@ half-life implementation of saverestore system
 #define CLIENT_SAVEGAME_VERSION	0x0067				// Version 0.67
 
 #define SAVE_HEAPSIZE		0x400000				// reserve 4Mb for now
+#define SAVE_ENTITYSIZE		2048				// additional space per entity, large worlds don't fit into SAVE_HEAPSIZE
 #define SAVE_HASHSTRINGS		0xFFF				// 4095 unique strings
+#define SAVE_TOKENSPACE		( SAVE_HASHSTRINGS * 128 )	// room for the string table behind the data
 
 // savedata headers
 typedef struct
@@ -711,7 +713,7 @@ static SAVERESTOREDATA *SaveInit( int size, int tokenCount )
 {
 	SAVERESTOREDATA	*pSaveData;
 
-	pSaveData = Mem_Calloc( host.mempool, sizeof( SAVERESTOREDATA ) + size );
+	pSaveData = Mem_Calloc( host.mempool, sizeof( SAVERESTOREDATA ) + size + SAVE_TOKENSPACE );
 	pSaveData->pTokens = (char **)Mem_Calloc( host.mempool, tokenCount * sizeof( char* ));
 	pSaveData->tokenCount = tokenCount;
 
@@ -1565,7 +1567,7 @@ static SAVERESTOREDATA *SaveGameState( int changelevel )
 	if( !svgame.dllFuncs.pfnParmsChangeLevel )
 		return NULL;
 
-	pSaveData = SaveInit( SAVE_HEAPSIZE, SAVE_HASHSTRINGS );
+	pSaveData = SaveInit( SAVE_HEAPSIZE + svgame.numEntities * SAVE_ENTITYSIZE, SAVE_HASHSTRINGS );
 
 	Q_snprintf( name, sizeof( name ), DEFAULT_SAVE_DIRECTORY "%s.HL1", sv.name );
 	COM_FixSlashes( name );
@@ -1654,6 +1656,14 @@ static SAVERESTOREDATA *SaveGameState( int changelevel )
 		svgame.dllFuncs.pfnSaveWriteFields( pSaveData, "ETABLE", &pSaveData->pTable[i], gEntityTable, ARRAYSIZE( gEntityTable ));
 
 	tableSize = pSaveData->size - dataSize;
+
+	// the game marks the buffer as full if something didn't fit
+	if( pSaveData->size >= pSaveData->bufferSize )
+	{
+		Con_Printf( S_ERROR "%s: %s needs more than %i bytes, game is not saved\n", __func__, sv.name, pSaveData->bufferSize );
+		SaveFinish( pSaveData );
+		return NULL;
+	}
 
 	// Write entity string token table
 	pTokenData = StoreHashTable( pSaveData );

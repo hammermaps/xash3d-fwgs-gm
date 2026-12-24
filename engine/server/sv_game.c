@@ -305,6 +305,10 @@ static qboolean SV_CheckClientVisiblity( sv_client_t *cl, const byte *mask )
 
 	if( !mask ) return true; // GoldSrc rules
 
+	// PXWM worlds have no leafs and no visdata, the mask is empty
+	if( sv.worldmodel->type == mod_pxwm )
+		return true;
+
 	// Invasion issues: wrong camera position received in ENGINE_SET_PVS
 	if( cl->pViewEntity )
 		VectorCopy( cl->pViewEntity->v.origin, vieworg );
@@ -1567,13 +1571,20 @@ static edict_t *GAME_EXPORT SV_FindEntityByString( edict_t *pStartEdict, const c
 		case FIELD_STRING:
 		case FIELD_MODELNAME:
 		case FIELD_SOUNDNAME:
-			t = SV_GetString( *(string_t *)&((byte *)&ed->v)[desc->fieldOffset] );
-			if( t != NULL && t != svgame.globals->pStringBase )
+		{
+			// most entities have no name at all, and few names start with the same letter
+			const string_t name = *(string_t *)&((byte *)&ed->v)[desc->fieldOffset];
+			if( !name )
+				break;
+
+			t = SV_GetString( name );
+			if( t != NULL && t != svgame.globals->pStringBase && t[0] == pszValue[0] )
 			{
 				if( !Q_strcmp( t, pszValue ))
 					return ed;
 			}
 			break;
+		}
 		default:
 			break;
 		}

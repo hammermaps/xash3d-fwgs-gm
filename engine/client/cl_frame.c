@@ -1127,6 +1127,16 @@ static void CL_LinkPacketEntities( frame_t *frame )
 
 		if( !ent->model ) continue;
 
+		if( !FBitSet( state->entityType, ENTITY_NORMAL ))
+		{
+			// beams keep the model index in movetype and the scroll speed in animtime,
+			// interpolating them would drop beams that never move
+			VectorCopy( ent->curstate.origin, ent->origin );
+			VectorCopy( ent->curstate.angles, ent->angles );
+			CL_LinkCustomEntity( ent, state );
+			continue;
+		}
+
 		if( ent->curstate.rendermode == kRenderNormal )
 		{
 			// auto 'solid' faces
@@ -1228,12 +1238,6 @@ static void CL_LinkPacketEntities( frame_t *frame )
 				if( interpolate && FBitSet( host.features, ENGINE_COMPUTE_STUDIO_LERP ))
 					ref.dllFuncs.R_StudioLerpMovement( ent, cl.time, ent->origin, ent->angles );
 			}
-		}
-
-		if( !FBitSet( state->entityType, ENTITY_NORMAL ))
-		{
-			CL_LinkCustomEntity( ent, state );
-			continue;
 		}
 
 		if( ent->model->type != mod_brush )

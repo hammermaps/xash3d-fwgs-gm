@@ -30,8 +30,8 @@ ENTITY AREA CHECKING
 ===============================================================================
 */
 #define MAX_TOTAL_ENT_LEAFS		128
-#define AREA_NODES			32
-#define AREA_DEPTH			4
+#define AREA_NODES			512	// 2^(AREA_DEPTH + 1)
+#define AREA_DEPTH			8	// 256 leafs, large worlds hold thousands of entities
 
 #include "lightstyle.h"
 

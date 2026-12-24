@@ -16,7 +16,7 @@ GNU General Public License for more details.
 #ifndef NET_PROTOCOL_H
 #define NET_PROTOCOL_H
 
-#define PROTOCOL_VERSION		50
+#define PROTOCOL_VERSION		51
 
 // server to client
 #define svc_bad			0	// immediately crash client when received
@@ -106,7 +106,7 @@ GNU General Public License for more details.
 #define MAX_EVENT_BITS		10
 #define MAX_EVENTS			(1<<MAX_EVENT_BITS)	// 10 bits == 1024 events (the original Half-Life limit)
 
-#define MAX_MODEL_BITS		12		// 12 bits == 4096 models
+#define MAX_MODEL_BITS		14		// 14 bits == 16384 models, game messages send indices as signed short
 #define MAX_MODELS			(1<<MAX_MODEL_BITS)
 
 #define MAX_SOUND_BITS		11
@@ -170,7 +170,7 @@ GNU General Public License for more details.
 #define MAX_TOTAL_CMDS          32
 
 #define MAX_RESOURCES		(MAX_MODELS+MAX_SOUNDS+MAX_CUSTOM+MAX_EVENTS)
-#define MAX_RESOURCE_BITS		13	// 13 bits 8192 resource (4096 models + 2048 sounds + 1024 events + 1024 files)
+#define MAX_RESOURCE_BITS		15	// 15 bits 32768 resources (16384 models + 2048 sounds + 1024 events + 1024 files)
 #define	FRAGMENT_MIN_SIZE			508		// RFC 791: 576(min ip packet) - 60 (ip header) - 8 (udp header)
 #define FRAGMENT_DEFAULT_SIZE		1200		// default MTU
 #define FRAGMENT_MAX_SIZE		64000		// maximal fragment size
