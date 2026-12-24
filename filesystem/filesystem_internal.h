@@ -53,6 +53,8 @@ typedef struct ztoolkit_s
 	byte     input[FILE_BUFF_SIZE];
 } ztoolkit_t;
 
+typedef struct lz4toolkit_s lz4toolkit_t; // lz4file.c
+
 struct file_s
 {
 	int          handle;      // file descriptor
@@ -64,6 +66,7 @@ struct file_s
 	fs_offset_t  offset;      // offset into the package (0 if external file)
 	uint32_t     flags;
 	ztoolkit_t   *ztk; // if not NULL, all read functions must go through decompression
+	lz4toolkit_t *lz4; // same for LZ4 containers, these have no handle and no buffered data
 
 	// contents buffer
 	fs_offset_t buff_ind; // buffer current index
@@ -207,8 +210,17 @@ qboolean FS_SysFileOrFolderExists( const char *path );
 int FS_SetCurrentDirectory( const char *path );
 
 //
+// lz4file.c
+//
+file_t *FS_OpenLz4( file_t *packed, const char *name );
+fs_offset_t FS_ReadLz4( file_t *file, byte *buffer, size_t size );
+byte *FS_UnpackLz4( const byte *data, fs_offset_t size, const char *name, fs_offset_t *sizeptr, void *( *pfnAlloc )( size_t ), void ( *pfnFree )( void * ));
+void FS_FreeLz4( lz4toolkit_t *lz4 );
+
+//
 // io.c
 //
+qboolean FS_IsPackedMapName( const char *path );
 file_t *FS_OpenReadFile( const char *filename, const char *mode, qboolean gamedironly );
 int FS_Close( file_t *file );
 file_t *FS_Open( const char *filepath, const char *mode, qboolean gamedironly ) MALLOC_LIKE( FS_Close, 1 ) WARN_UNUSED_RESULT;

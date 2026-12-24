@@ -53,7 +53,8 @@ def build(bld):
 			'interface' : 'tests/interface.cpp',
 			'caseinsensitive' : 'tests/caseinsensitive.c',
 			'no-init': 'tests/no-init.c',
-			'filecopy': 'tests/filecopy.c'
+			'filecopy': 'tests/filecopy.c',
+			'lz4file': 'tests/lz4file.c'
 		}
 
 		for i in tests:

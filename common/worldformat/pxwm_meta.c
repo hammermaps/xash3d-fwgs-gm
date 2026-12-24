@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "pxwm_meta.h"
+#include "../lz4_container.h"
 #include "../pxwm_probe.h"
 
 #include <math.h>
@@ -82,68 +83,6 @@ static int finite_float( float v )
 static int finite_double( double v )
 {
 	return isfinite( v );
-}
-
-/* Minimal LZ4 block decoder (no frame header), matching liblz4 blocks. */
-static int lz4_block_decode( const unsigned char *src, size_t src_size, unsigned char *dst, size_t dst_size )
-{
-	size_t sp = 0, dp = 0;
-
-	if( dst_size == 0 )
-		return src_size == 0;
-	while( sp < src_size )
-	{
-		unsigned token = src[sp++];
-		size_t literal_len = token >> 4;
-		if( literal_len == 15 )
-		{
-			unsigned char b;
-			do
-			{
-				if( sp >= src_size ) return 0;
-				b = src[sp++];
-				literal_len += b;
-			} while( b == 255 );
-		}
-		if( literal_len > src_size - sp || literal_len > dst_size - dp )
-			return 0;
-		if( literal_len )
-		{
-			memcpy( dst + dp, src + sp, literal_len );
-			sp += literal_len;
-			dp += literal_len;
-		}
-		if( sp == src_size )
-			break;
-		if( src_size - sp < 2 )
-			return 0;
-		{
-			unsigned offset = (unsigned)src[sp] | ((unsigned)src[sp + 1] << 8);
-			size_t match_len;
-			size_t i;
-			sp += 2;
-			if( offset == 0 || offset > dp )
-				return 0;
-			match_len = token & 15;
-			if( match_len == 15 )
-			{
-				unsigned char b;
-				do
-				{
-					if( sp >= src_size ) return 0;
-					b = src[sp++];
-					match_len += b;
-				} while( b == 255 );
-			}
-			match_len += 4;
-			if( match_len > dst_size - dp )
-				return 0;
-			for( i = 0; i < match_len; ++i )
-				dst[dp + i] = dst[dp - offset + i];
-			dp += match_len;
-		}
-	}
-	return dp == dst_size;
 }
 
 typedef struct
@@ -1124,7 +1063,7 @@ static int read_chunk_payload( const meta_source_t *src, const unsigned char *en
 			set_error( error, error_size, "PXWM: out of memory decompressing chunk" );
 			return 0;
 		}
-		if( !lz4_block_decode( compressed, (size_t)stored, buf, (size_t)uncompressed ))
+		if( !LZ4_BlockDecode( compressed, (size_t)stored, buf, (size_t)uncompressed ))
 		{
 			free( buf );
 			free( owned_compressed );

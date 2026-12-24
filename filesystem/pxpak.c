@@ -32,7 +32,7 @@ All fields are little-endian. Header (64 bytes):
 
 Directory entry header (48 bytes) followed by name bytes (no NUL):
   0   uint32   flags (0)
-  4   uint32   compression method (0 stored, 1 zlib)
+  4   uint32   compression method (0 stored, 1 zlib, 2 LZ4)
   8   uint32   asset type hint (0 unknown .. 10 binary)
  12   uint32   CRC32 of uncompressed bytes
  16   uint64   data offset in file
@@ -42,7 +42,8 @@ Directory entry header (48 bytes) followed by name bytes (no NUL):
  44   uint32   reserved (0)
 
 Entries are stored in a single directory; compression method 1 uses a standard
-zlib stream (RFC 1950). Unknown layout versions are rejected.
+zlib stream (RFC 1950), method 2 a PXLZ container (see lz4_container.h).
+Unknown layout versions are rejected.
 */
 
 #include "build.h"
@@ -62,6 +63,7 @@ zlib stream (RFC 1950). Unknown layout versions are rejected.
 #include "crclib.h"
 #include "crtlib.h"
 #include "common/com_strings.h"
+#include "lz4_container.h"
 
 #define PXPK_HEADER_SIZE 64
 #define PXPK_ENTRY_HEADER_SIZE 48
@@ -69,6 +71,7 @@ zlib stream (RFC 1950). Unknown layout versions are rejected.
 #define PXPK_MAX_PATH_LENGTH 4096
 #define PXPK_COMPRESSION_STORED 0
 #define PXPK_COMPRESSION_ZLIB 1
+#define PXPK_COMPRESSION_LZ4 2
 #define PXPK_MAX_FILES 1048576
 #define PXPK_MAX_ENTRY_SIZE UINT_MAX
 
@@ -346,7 +349,7 @@ static pxpak_t *FS_LoadPxPak( const char *packfile, int *error )
 			goto fail;
 		}
 
-		if( entry->compression != PXPK_COMPRESSION_STORED && entry->compression != PXPK_COMPRESSION_ZLIB )
+		if( entry->compression > PXPK_COMPRESSION_LZ4 )
 		{
 			Con_Reportf( S_ERROR "%s: %s PXPK entry %u uses unknown compression %u\n", __func__, packfile, i, entry->compression );
 			if( error ) *error = PXPK_LOAD_UNSUPPORTED;
@@ -445,11 +448,26 @@ fail:
 static file_t *FS_OpenFile_PXPAK( searchpath_t *search, const char *filename, const char *mode, int pack_ind )
 {
 	pxpak_entry_t *pfile = &search->pxpak->files[pack_ind];
+	const qboolean lz4 = ( pfile->compression == PXPK_COMPRESSION_LZ4 );
 	file_t *f = FS_OpenHandle( search, search->pxpak->handle->handle,
-		(fs_offset_t)pfile->offset, (fs_offset_t)pfile->uncompressed_size );
+		(fs_offset_t)pfile->offset, (fs_offset_t)( lz4 ? pfile->compressed_size : pfile->uncompressed_size ));
 
 	if( !f )
 		return NULL;
+
+	if( lz4 )
+	{
+		f = FS_OpenLz4( f, filename );
+
+		if( f && ( !f->lz4 || (uint64_t)f->real_length != pfile->uncompressed_size ))
+		{
+			Con_Reportf( S_ERROR "%s: %s: LZ4 data doesn't match the directory\n", __func__, filename );
+			FS_Close( f );
+			return NULL;
+		}
+
+		return f;
+	}
 
 	if( pfile->compression == PXPK_COMPRESSION_ZLIB )
 	{
@@ -499,6 +517,30 @@ static byte *FS_LoadPxPakFile( searchpath_t *search, const char *path, int pack_
 	size_t compressedSize = (size_t)file->compressed_size;
 
 	if( sizeptr ) *sizeptr = 0;
+
+	if( file->compression == PXPK_COMPRESSION_LZ4 )
+	{
+		fs_offset_t unpackedSize = 0;
+
+		compressed = (byte *)Mem_Malloc( fs_mempool, compressedSize + 1 );
+
+		if( FS_Seek( search->pxpak->handle, (fs_offset_t)file->offset, SEEK_SET ) != -1
+			&& FS_Read( search->pxpak->handle, compressed, compressedSize ) == (fs_offset_t)compressedSize )
+			decompressed = FS_UnpackLz4( compressed, (fs_offset_t)compressedSize, path, &unpackedSize, pfnAlloc, pfnFree );
+		Mem_Free( compressed );
+
+		if( !decompressed )
+			return NULL;
+
+		if( (uint64_t)unpackedSize != file->uncompressed_size )
+		{
+			Con_Reportf( S_ERROR "%s: %s size doesn't match\n", __func__, path );
+			pfnFree( decompressed );
+			return NULL;
+		}
+
+		goto check;
+	}
 
 	decompressed = (byte *)pfnAlloc( uncompressedSize + 1 );
 	if( !decompressed )
@@ -579,6 +621,7 @@ static byte *FS_LoadPxPakFile( searchpath_t *search, const char *path, int pack_
 		return NULL;
 	}
 
+check:
 	if( PXPK_CRC32( decompressed, uncompressedSize ) != file->crc32 )
 	{
 		Con_Reportf( S_ERROR "%s: %s CRC32 mismatch\n", __func__, path );

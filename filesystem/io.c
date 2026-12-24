@@ -36,6 +36,7 @@ GNU General Public License for more details.
 #include "filesystem.h"
 #include "filesystem_internal.h"
 #include "common/com_strings.h"
+#include "lz4_container.h"
 
 #define FILE_COPY_SIZE		(1024 * 1024)
 
@@ -58,6 +59,18 @@ static void FS_CustomFree( void *data )
 
 /*
 ===========
+FS_IsPackedMapName
+
+BSP maps may be stored in an LZ4 container, all readers see the unpacked map
+===========
+*/
+qboolean FS_IsPackedMapName( const char *path )
+{
+	return !Q_stricmp( COM_FileExtension( path ), "bsp" );
+}
+
+/*
+===========
 FS_OpenReadFile
 
 Look for a file in the search paths and open it in read-only mode
@@ -73,7 +86,7 @@ file_t *FS_OpenReadFile( const char *filename, const char *mode, qboolean gamedi
 	if( search == NULL )
 		return NULL;
 
-	return search->pfnOpenFile( search, netpath, mode, pack_ind );
+	return FS_OpenFileFromArchive( search, netpath, mode, pack_ind );
 }
 
 /*
@@ -140,6 +153,9 @@ int FS_Close( file_t *file )
 		inflateEnd( &file->ztk->zstream );
 		Mem_Free( file->ztk );
 	}
+
+	if( file->lz4 )
+		FS_FreeLz4( file->lz4 );
 
 	Mem_Free( file );
 	return 0;
@@ -228,6 +244,9 @@ fs_offset_t FS_Read( file_t *file, void *buffer, size_t buffersize )
 		done = 1;
 	}
 	else done = 0;
+
+	if( file->lz4 )
+		return done + FS_ReadLz4( file, (byte *)buffer + done, buffersize );
 
 	// first, we copy as many bytes as we can from "buff"
 	if( file->buff_ind < file->buff_len )
@@ -544,6 +563,13 @@ int FS_Seek( file_t *file, fs_offset_t offset, int whence )
 		return 0;
 	}
 
+	if( file->lz4 )
+	{
+		FS_Purge( file );
+		file->position = offset;
+		return 0;
+	}
+
 	FS_EnsureOpenFile( file );
 	// Purge cached data
 	FS_Purge( file );
@@ -635,7 +661,7 @@ FS_LoadFileFromArchive
 
 ============
 */
-byte *FS_LoadFileFromArchive( searchpath_t *sp, const char *path, int pack_ind, fs_offset_t *filesizeptr, const qboolean sys_malloc )
+static byte *FS_LoadRawFileFromArchive( searchpath_t *sp, const char *path, int pack_ind, fs_offset_t *filesizeptr, const qboolean sys_malloc )
 {
 	void *( *pfnAlloc )( size_t ) = sys_malloc ? malloc : FS_CustomAlloc;
 	void ( *pfnFree )( void * ) = sys_malloc ? free : FS_CustomFree;
@@ -666,6 +692,26 @@ byte *FS_LoadFileFromArchive( searchpath_t *sp, const char *path, int pack_ind, 
 	FS_Read( file, buf, filesize );
 	FS_Close( file );
 	if( filesizeptr ) *filesizeptr = filesize;
+
+	return buf;
+}
+
+byte *FS_LoadFileFromArchive( searchpath_t *sp, const char *path, int pack_ind, fs_offset_t *filesizeptr, const qboolean sys_malloc )
+{
+	fs_offset_t filesize = 0;
+	byte *buf = FS_LoadRawFileFromArchive( sp, path, pack_ind, &filesize, sys_malloc );
+
+	if( buf && FS_IsPackedMapName( path ) && PXLZ_IsContainer( buf, filesize ))
+	{
+		byte *packed = buf;
+
+		buf = FS_UnpackLz4( packed, filesize, path, &filesize, sys_malloc ? malloc : FS_CustomAlloc, sys_malloc ? free : FS_CustomFree );
+
+		if( sys_malloc ) free( packed );
+		else FS_CustomFree( packed );
+	}
+
+	if( buf && filesizeptr ) *filesizeptr = filesize;
 
 	return buf;
 }
@@ -1036,7 +1082,7 @@ qboolean FS_FileCopy( file_t *pOutput, file_t *pInput, int fileSize )
 
 #if XASH_LINUX && !defined( XASH_REDUCE_FD )
 	// sendfile can't decompress, and we'd skip past userspace-buffered bytes
-	if( !FBitSet( pInput->flags, FILE_DEFLATED ) && pInput->ungetc == EOF && pInput->buff_ind == pInput->buff_len )
+	if( !FBitSet( pInput->flags, FILE_DEFLATED ) && !pInput->lz4 && pInput->ungetc == EOF && pInput->buff_ind == pInput->buff_len )
 	{
 		off_t out_pos;
 

@@ -1124,5 +1124,7 @@ int FS_FindFileInArchive( searchpath_t *sp, const char *path, char *truepath, si
 
 file_t *FS_OpenFileFromArchive( searchpath_t *sp, const char *path, const char *mode, int pack_ind )
 {
-	return sp->pfnOpenFile( sp, path, mode, pack_ind );
+	file_t *file = sp->pfnOpenFile( sp, path, mode, pack_ind );
+
+	return FS_IsPackedMapName( path ) ? FS_OpenLz4( file, path ) : file;
 }
