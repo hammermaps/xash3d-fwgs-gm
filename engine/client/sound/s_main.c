@@ -1230,69 +1230,76 @@ rawchan_t *S_FindRawChannel( int entnum, qboolean create )
 	return ch;
 }
 
-/*
-===================
-S_RawSamplesStereo
-===================
-*/
-uint S_RawSamplesStereo( portable_samplepair_t *rawsamples, uint rawend, uint max_samples, uint samples, uint rate, word width, word channels, const byte *data )
+// between two pieces of a stream, in rawchan_t::engine_reserved
+typedef struct raw_resample_s
 {
-	uint	src;
+	double pos;	// place of the next sample in the following piece, -1 is the last sample of this one
+	portable_samplepair_t last;
+	uint rate;
+} raw_resample_t;
 
-	if( rawend < snd.paintedtime )
-		rawend = snd.paintedtime;
+STATIC_ASSERT( sizeof( raw_resample_t ) <= sizeof( ((rawchan_t *)0)->engine_reserved ), "raw_resample_t is too big" );
 
-	uint fracstep = ((double) rate / (double)SOUND_DMA_SPEED) * (double)(1 << S_RAW_SAMPLES_PRECISION_BITS);
-	uint samplefrac = 0;
+static inline portable_samplepair_t S_GetRawSample( const byte *data, uint index, word width, word channels )
+{
+	portable_samplepair_t sample;
+	const uint left = index * channels, right = left + ( channels == 2 );
 
 	if( width == 2 )
 	{
-		const short *in = (const short *)data;
-
-		if( channels == 2 )
-		{
-			for( src = 0; src < samples; samplefrac += fracstep, src = ( samplefrac >> S_RAW_SAMPLES_PRECISION_BITS ))
-			{
-				uint dst = rawend++ & ( max_samples - 1 );
-				rawsamples[dst].left = in[src*2+0];
-				rawsamples[dst].right = in[src*2+1];
-			}
-		}
-		else
-		{
-			for( src = 0; src < samples; samplefrac += fracstep, src = ( samplefrac >> S_RAW_SAMPLES_PRECISION_BITS ))
-			{
-				uint dst = rawend++ & ( max_samples - 1 );
-				rawsamples[dst].left = in[src];
-				rawsamples[dst].right = in[src];
-			}
-		}
+		sample.left = ((const short *)data)[left];
+		sample.right = ((const short *)data)[right];
 	}
 	else
 	{
-		if( channels == 2 )
-		{
-			const char *in = (const char *)data;
-
-			for( src = 0; src < samples; samplefrac += fracstep, src = ( samplefrac >> S_RAW_SAMPLES_PRECISION_BITS ))
-			{
-				uint dst = rawend++ & ( max_samples - 1 );
-				rawsamples[dst].left = in[src*2+0] << 8;
-				rawsamples[dst].right = in[src*2+1] << 8;
-			}
-		}
-		else
-		{
-			for( src = 0; src < samples; samplefrac += fracstep, src = ( samplefrac >> S_RAW_SAMPLES_PRECISION_BITS ))
-			{
-				uint dst = rawend++ & ( max_samples - 1 );
-				rawsamples[dst].left = ( data[src] - 128 ) << 8;
-				rawsamples[dst].right = ( data[src] - 128 ) << 8;
-			}
-		}
+		sample.left = ( data[left] - 128 ) * 256;
+		sample.right = ( data[right] - 128 ) * 256;
 	}
 
-	return rawend;
+	return sample;
+}
+
+/*
+===================
+S_RawSamplesStereo
+
+Streams come in small pieces, one for each frame. The position between two samples
+has to continue in the next piece, otherwise the speed depends on the frame rate.
+===================
+*/
+void S_RawSamplesStereo( rawchan_t *ch, uint samples, uint rate, word width, word channels, const byte *data )
+{
+	raw_resample_t *state = (raw_resample_t *)ch->engine_reserved;
+	const double step = rate / (double)SOUND_DMA_SPEED;
+	uint rawend = ch->s_rawend;
+
+	if( !samples || !rate )
+		return;
+
+	if( rawend < snd.paintedtime || state->rate != rate )
+	{
+		rawend = Q_max( rawend, snd.paintedtime );
+		state->rate = rate;
+		state->pos = 0.0;
+	}
+
+	double pos = state->pos;
+
+	for( ; pos < (int)samples - 1; pos += step )
+	{
+		const int index = (int)floor( pos );
+		const portable_samplepair_t a = index < 0 ? state->last : S_GetRawSample( data, index, width, channels );
+		const portable_samplepair_t b = S_GetRawSample( data, index + 1, width, channels );
+		const double frac = pos - index;
+		portable_samplepair_t *dst = &ch->rawsamples[rawend++ & ( ch->max_samples - 1 )];
+
+		dst->left = a.left + ( b.left - a.left ) * frac;
+		dst->right = a.right + ( b.right - a.right ) * frac;
+	}
+
+	state->pos = pos - samples;
+	state->last = S_GetRawSample( data, samples - 1, width, channels );
+	ch->s_rawend = rawend;
 }
 
 /*
@@ -1312,7 +1319,7 @@ void S_RawEntSamples( int entnum, uint samples, uint rate, word width, word chan
 
 	ch->master_vol = snd_vol;
 	ch->dist_mult = (attn / SND_CLIP_DISTANCE);
-	ch->s_rawend = S_RawSamplesStereo( ch->rawsamples, ch->s_rawend, ch->max_samples, samples, rate, width, channels, data );
+	S_RawSamplesStereo( ch, samples, rate, width, channels, data );
 	ch->leftvol = ch->rightvol = snd_vol;
 }
 
@@ -1783,39 +1790,42 @@ static void S_Music_f( void )
 	}
 	else if( c == 2 )
 	{
-		string	intro, main, track;
-		const char	*ext[] = { "mp3", "wav" };
+		static const char	*const ext[] = { "mp3", "wav", "ogg", "opus", "flac" };	// see stream_game in snd_utils.c
+		const char	*name = Cmd_Argv( 1 );
+		string	track;
 
-		Q_strncpy( track, Cmd_Argv( 1 ), sizeof( track ));
-		Q_snprintf( intro, sizeof( intro ), "%s_intro", Cmd_Argv( 1 ));
-		Q_snprintf( main, sizeof( main ), "%s_main", Cmd_Argv( 1 ));
+		// the name can be written as a path with an extension as well
+		if( !Q_strnicmp( name, "media/", sizeof( "media/" ) - 1 ))
+			name += sizeof( "media/" ) - 1;
+		Q_strncpy( track, name, sizeof( track ));
 
-		for( int i = 0; i < 2; i++ )
+		for( int i = 0; i < ARRAYSIZE( ext ); i++ )
 		{
-			char intro_path[MAX_VA_STRING];
-			char main_path[MAX_VA_STRING];
-			char track_path[MAX_VA_STRING];
-
-			Q_snprintf( intro_path, sizeof( intro_path ), "media/%s.%s", intro, ext[i] );
-			Q_snprintf( main_path, sizeof( main_path ), "media/%s.%s", main, ext[i] );
-
-			if( FS_FileExists( intro_path, false ) && FS_FileExists( main_path, false ))
+			if( !Q_stricmp( COM_FileExtension( track ), ext[i] ))
 			{
-				// combined track with introduction and main loop theme
-				S_StartBackgroundTrack( intro, main, 0, false );
-				break;
-			}
-
-			Q_snprintf( track_path, sizeof( track_path ), "media/%s.%s", track, ext[i] );
-
-			if( FS_FileExists( track_path, false ))
-			{
-				// single non-looped theme
-				S_StartBackgroundTrack( track, NULL, 0, false );
+				COM_StripExtension( track );
 				break;
 			}
 		}
 
+		for( int i = 0; i < ARRAYSIZE( ext ); i++ )
+		{
+			char intro_path[MAX_VA_STRING];
+			char main_path[MAX_VA_STRING];
+
+			Q_snprintf( intro_path, sizeof( intro_path ), "media/%s_intro.%s", track, ext[i] );
+			Q_snprintf( main_path, sizeof( main_path ), "media/%s_main.%s", track, ext[i] );
+
+			if( FS_FileExists( intro_path, false ) && FS_FileExists( main_path, false ))
+			{
+				// combined track with introduction and main loop theme
+				S_StartBackgroundTrack( intro_path, main_path, 0, false );
+				return;
+			}
+		}
+
+		// single non-looped theme, FS_OpenStream looks for all formats and into the media folder
+		S_StartBackgroundTrack( Cmd_Argv( 1 ), NULL, 0, false );
 	}
 	else if( c == 3 )
 	{
