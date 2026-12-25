@@ -1060,7 +1060,9 @@ void CL_PredictMovement( qboolean repredicting )
 
 		CL_RunUsercmd( from, to, &to_cmd->cmd, runfuncs, &time, current_command );
 		VectorCopy( to->playerstate.origin, cl.local.predicted_origins[current_command_mod] );
-		to_cmd->processedfuncs = true;
+		// repredicting can see a new command first, its sounds and events must still be played later
+		if( runfuncs )
+			to_cmd->processedfuncs = true;
 
 		if( to_cmd->senttime >= host.realtime )
 			break;
