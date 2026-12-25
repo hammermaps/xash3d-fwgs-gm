@@ -945,7 +945,6 @@ static void Voice_StartChannel( uint samples, byte *data, int entnum )
 			return;
 	}
 
-	SND_ForceInitMouth( entnum );
 	S_RawEntSamples( entnum, samples, voice.samplerate, voice.width, VOICE_PCM_CHANNELS, data, bound( 0, 255 * voice_scale.value, 255 ), ATTN_NONE );
 	Voice_Status( entnum, true );
 }

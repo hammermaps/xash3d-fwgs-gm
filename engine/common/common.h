@@ -547,6 +547,7 @@ typedef struct wavdata_s
 	int     rate;      // num samples per second (e.g. 11025 - 11 khz)
 	byte    width;     // resolution - bum bits divided by 8 (8 bit is 1, 16 bit is 2)
 	byte    channels;  // num channels (1 - mono, 2 - stereo)
+	byte   *mouth;     // movement of the mouth, NULL until somebody speaks it, see mouth_curve.h
 	byte    buffer[];  // sound buffer
 } wavdata_t;
 

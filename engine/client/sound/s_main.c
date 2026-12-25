@@ -1495,6 +1495,7 @@ void S_StopAllSounds( qboolean ambient )
 	}
 
 	SX_ClearState();
+	SND_ClearMouths();
 
 	// clear all the channels
 	memset( snd.channels, 0, sizeof( snd.channels[0] ) * snd.max_channels );
@@ -1688,6 +1689,7 @@ void SND_UpdateSound( void )
 
 	// mix some sound
 	S_UpdateChannels ();
+	SND_UpdateMouths();
 }
 
 /*
@@ -1999,6 +2001,7 @@ qboolean S_Init( void )
 	Cvar_RegisterVariable( &s_musicvolume );
 	Cvar_RegisterVariable( &s_musicfadetime );
 	Cvar_RegisterVariable( &s_mixahead );
+	SND_InitMouths();
 	Cvar_RegisterVariable( &s_show );
 	Cvar_RegisterVariable( &s_lerping );
 	Cvar_RegisterVariable( &s_ambient_level );

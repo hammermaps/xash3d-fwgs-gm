@@ -197,6 +197,7 @@ static int S_AdjustNumSamples( channel_t *chan, int num_samples, double rate, do
 static int S_MixChannelToBuffer( portable_samplepair_t *pbuf, channel_t *chan, int num_samples, int out_rate, double pitch, int offset, int timecompress )
 {
 	const int initial_offset = offset;
+	const double initial_sample = chan->sample;
 	const int pvol[2] =
 	{
 		bound( 0, chan->leftvol, 255 ),
@@ -274,6 +275,12 @@ static int S_MixChannelToBuffer( portable_samplepair_t *pbuf, channel_t *chan, i
 	// samples couldn't be retrieved, mark as finished
 	if( num_samples > 0 )
 		SetBits( chan->flags, FL_CHAN_FINISHED );
+
+	if( chan->entchannel == CHAN_VOICE || chan->entchannel == CHAN_STREAM )
+	{
+		SND_QueueMouth( chan->entnum, chan->sfx->cache, snd.paintedtime + initial_offset, offset - initial_offset,
+			initial_sample, chan->sample, FBitSet( chan->flags, FL_CHAN_USE_LOOP ));
+	}
 
 	// total amount of samples mixed
 	return offset - initial_offset;
@@ -376,21 +383,6 @@ static int S_MixNormalChannelsToRoombuffer( portable_samplepair_t *dst, int end 
 
 		ch->inauduble_free_time = 0.0f;
 
-		if( ch->entchannel == CHAN_VOICE || ch->entchannel == CHAN_STREAM )
-		{
-			cl_entity_t *ent = CL_GetEntityByIndex( ch->entnum );
-
-			if( ent != NULL )
-			{
-				int mouth_count = (int)( num_samples * (double)sc->rate / out_rate );
-
-				if( sc->width == 1 )
-					SND_MoveMouth8( &ent->mouth, ch->sample, sc, mouth_count, FBitSet( ch->flags, FL_CHAN_USE_LOOP ));
-				else
-					SND_MoveMouth16( &ent->mouth, ch->sample, sc, mouth_count, FBitSet( ch->flags, FL_CHAN_USE_LOOP ));
-			}
-		}
-
 		double pitch = VOX_ModifyPitch( ch, ch->basePitch * 0.01 ) * pitch_mult;
 
 		num_mixed_channels++;
@@ -460,15 +452,7 @@ static int S_MixRawChannels( int end )
 			pbuf[i].right += ( ch->rawsamples[j & mask].right * ch->rightvol ) >> 8;
 		}
 
-		if( ch->entnum > 0 )
-		{
-			cl_entity_t *ent = CL_GetEntityByIndex( ch->entnum );
-			int pos = snd.paintedtime & ( ch->max_samples - 1 );
-			int count = bound( 0, ch->max_samples - pos, stop - snd.paintedtime );
-
-			if( ent )
-				SND_MoveMouthRaw( &ent->mouth, &ch->rawsamples[pos], count );
-		}
+		SND_QueueMouthRaw( ch->entnum, ch->rawsamples, mask, snd.paintedtime, (int)( stop - snd.paintedtime ));
 	}
 
 	return num_room_channels;

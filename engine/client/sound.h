@@ -124,9 +124,11 @@ void S_FreeSounds( void );
 void SND_ForceInitMouth( int entnum );
 void SND_ForceCloseMouth( int entnum );
 
-void SND_MoveMouth8( mouth_t *mouth, int pos, const wavdata_t *sc, int count, qboolean use_loop );
-void SND_MoveMouth16( mouth_t *mouth, int pos, const wavdata_t *sc, int count, qboolean use_loop );
-void SND_MoveMouthRaw( mouth_t *mouth, const portable_samplepair_t *buf, int count );
+void SND_InitMouths( void );
+void SND_ClearMouths( void );
+void SND_UpdateMouths( void );
+void SND_QueueMouth( int entnum, wavdata_t *sc, uint start, int count, double first, double last, qboolean use_loop );
+void SND_QueueMouthRaw( int entnum, const portable_samplepair_t *buf, uint mask, uint start, int count );
 
 static inline void SND_InitMouth( int entnum, int entchannel )
 {

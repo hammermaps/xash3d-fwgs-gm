@@ -31,6 +31,7 @@ static MALLOC_LIKE( FS_FreeSound, 1 ) wavdata_t *SoundPack( void )
 {
 	wavdata_t *pack = Mem_Malloc( host.soundpool, sizeof( *pack ) + sound.size );
 
+	pack->mouth = NULL;
 	pack->size = sound.size;
 	pack->loop_start = sound.loopstart;
 	pack->samples = sound.samples;
@@ -143,6 +144,7 @@ free WAV buffer
 void FS_FreeSound( wavdata_t *pack )
 {
 	if( !pack ) return;
+	if( pack->mouth ) Mem_Free( pack->mouth );
 	Mem_Free( pack );
 }
 
