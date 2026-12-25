@@ -289,6 +289,11 @@ static void R_BeamSetAttributes( BEAM *pbeam, float r, float g, float b, float f
 
 
 
+struct beam_s *CL_GetActiveBeams( void )
+{
+	return cl_active_beams;
+}
+
 /*
 ==============
 R_BeamAlloc

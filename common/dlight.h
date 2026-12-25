@@ -26,7 +26,7 @@ typedef struct dlight_s
 	float		decay;	// drop this each second
 	float		minlight;	// don't add when contributing less
 	int		key;
-	qboolean		dark;
+	qboolean		dark;	// standard light of an effect, see R_Explosion
 } dlight_t;
 
 #endif//DLIGHT_H

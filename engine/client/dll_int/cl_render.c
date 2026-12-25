@@ -288,6 +288,8 @@ static render_api_t gRenderAPI =
 	Cvar_Set,
 	S_MusicFade,
 	COM_SetRandomSeed,
+	NULL, // R_ClearAllDecals,
+	CL_GetActiveBeams,
 };
 
 /*

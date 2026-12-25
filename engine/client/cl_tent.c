@@ -1596,6 +1596,7 @@ void GAME_EXPORT R_Explosion( vec3_t pos, int model, float scale, float framerat
 			dl->color.b = 150;
 			dl->die = cl.time + 0.01f;
 			dl->decay = 800;
+			dl->dark = true;	// a renderer with own lights for effects may ignore it
 
 			// red glow
 			dl = CL_AllocDlight( 0 );
@@ -1606,6 +1607,7 @@ void GAME_EXPORT R_Explosion( vec3_t pos, int model, float scale, float framerat
 			dl->color.b = 40;
 			dl->die = cl.time + 1.0f;
 			dl->decay = 200;
+			dl->dark = true;
 		}
 	}
 
@@ -2628,6 +2630,7 @@ static void R_EntityLight( cl_entity_t *ent, int key )
 	dl->color.r = dl->color.g = dl->color.b = 100;
 	dl->radius = 200;
 	dl->die = cl.time + 0.001;
+	dl->dark = true;
 
 	R_RocketFlare( ent->origin );
 }

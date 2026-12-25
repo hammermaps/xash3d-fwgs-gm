@@ -1133,6 +1133,7 @@ void CL_SetLightstyle( int style, const char* s, float f );
 void CL_DecayLights( void );
 dlight_t *CL_GetDynamicLight( int number );
 dlight_t *CL_GetEntityLight( int number );
+struct beam_s *CL_GetActiveBeams( void );
 void CL_WeaponAnim( int iAnim, int body );
 void CL_ClearEffects( void );
 void CL_ClearEfrags( void );
