@@ -18,7 +18,9 @@ GNU General Public License for more details.
 
 #define DBGHELP 1 // we always enable dbghelp.dll on Windows targets
 
-#if XASH_SDL
+#if XASH_SDL == 3
+#include <SDL3/SDL.h>
+#elif XASH_SDL
 #include <SDL.h>
 #endif // XASH_SDL
 
@@ -200,7 +202,7 @@ static void Sys_StackTrace( PEXCEPTION_POINTERS pInfo )
 		len += Q_snprintf( message + len, sizeof( message ) - len, ")\n" );
 	}
 
-#if XASH_SDL == 2
+#if XASH_SDL >= 2
 	if( host.type != HOST_DEDICATED ) // let system to restart server automaticly
 		SDL_ShowSimpleMessageBox( SDL_MESSAGEBOX_ERROR, "Sys_Crash", message, NULL );
 #endif

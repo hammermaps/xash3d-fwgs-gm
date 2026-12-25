@@ -103,6 +103,8 @@ qboolean SNDDMA_Init( void )
 	SDL_SetHint( SDL_HINT_AUDIO_DRIVER, driver );
 #endif // XASH_WIN32
 
+	SDL_SetHint( SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "Game" );
+
 	// reinitialize SDL with our driver just in case
 	if( SDL_WasInit( SDL_INIT_AUDIO ))
 		SDL_QuitSubSystem( SDL_INIT_AUDIO );
@@ -251,16 +253,19 @@ SDLash_InputCallback
 */
 static void SDLash_InputCallback( void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount )
 {
-	int size = Q_min( additional_amount, sizeof( voice.input_buffer ) - voice.input_buffer_pos );
-
-	// engine can't keep up, skip audio
-	if( !size )
-		return;
-
-	size = SDL_GetAudioStreamData( stream, voice.input_buffer + voice.input_buffer_pos, size );
+	int size = sizeof( voice.input_buffer ) - voice.input_buffer_pos;
 
 	if( size > 0 )
-		voice.input_buffer_pos += size;
+	{
+		size = SDL_GetAudioStreamData( stream, voice.input_buffer + voice.input_buffer_pos, size );
+
+		if( size > 0 )
+			voice.input_buffer_pos += size;
+	}
+
+	// engine can't keep up, skip audio: the stream would keep it and the voice would stay late
+	if( voice.input_buffer_pos >= sizeof( voice.input_buffer ))
+		SDL_ClearAudioStream( stream );
 }
 
 /*

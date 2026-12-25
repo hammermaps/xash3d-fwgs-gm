@@ -228,6 +228,12 @@ void IN_SetRelativeMouseMode( qboolean set )
 	static qboolean s_bRawInput;
 	qboolean verbose = m_grab_debug.value ? true : false;
 
+#if XASH_SDL == 3
+	// it belongs to the window now, a new window starts without it
+	if( host.hWnd )
+		s_bRawInput = SDL_GetWindowRelativeMouseMode( host.hWnd );
+#endif // XASH_SDL == 3
+
 	if( set && !s_bRawInput )
 	{
 #if XASH_SDL >= 2
@@ -263,6 +269,11 @@ void IN_SetMouseGrab( qboolean set )
 {
 	static qboolean s_bMouseGrab;
 	qboolean verbose = m_grab_debug.value ? true : false;
+
+#if XASH_SDL == 3
+	if( host.hWnd )
+		s_bMouseGrab = Platform_GetMouseGrab();
+#endif // XASH_SDL == 3
 
 	if( set && !s_bMouseGrab )
 	{

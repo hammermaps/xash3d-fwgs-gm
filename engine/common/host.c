@@ -205,7 +205,7 @@ static void Host_PrintUsage( const char *exename )
 #if !XASH_MOBILE_PLATFORM
 	O("-daemonize         ", "run engine as a daemon")
 #endif
-#if XASH_SDL == 2
+#if XASH_SDL >= 2
 	O("-sdl_renderer <n>  ","use alternative SDL_Renderer for software")
 #endif // XASH_SDL
 #if XASH_VIDEO == VIDEO_DOS

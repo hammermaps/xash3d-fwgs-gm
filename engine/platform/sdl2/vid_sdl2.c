@@ -476,14 +476,15 @@ static void VID_SetWindowIcon( SDL_Window *hWnd )
 			icon->width, icon->height, 32, 4 * icon->width,
 			0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000 );
 
-		FS_FreeImage( icon );
-
 		if( surface )
 		{
 			SDL_SetWindowIcon( hWnd, surface );
 			SDL_FreeSurface( surface );
+			FS_FreeImage( icon ); // the surface doesn't have its own pixels
 			return;
 		}
+
+		FS_FreeImage( icon );
 	}
 
 	// ICO support only for Win32

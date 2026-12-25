@@ -88,6 +88,7 @@ static void SDLash_KeyEvent( const SDL_KeyboardEvent *key )
 	DECLARE_KEY_RANGE( SDL_SCANCODE_A, SDL_SCANCODE_Z, 'a' )
 	else DECLARE_KEY_RANGE( SDL_SCANCODE_1, SDL_SCANCODE_9, '1' )
 	else DECLARE_KEY_RANGE( SDL_SCANCODE_F1, SDL_SCANCODE_F12, K_F1 )
+	else DECLARE_KEY_RANGE( SDL_SCANCODE_INTERNATIONAL1, SDL_SCANCODE_INTERNATIONAL9, K_INTERNATIONAL )
 	else
 	{
 		qboolean num_lock = FBitSet( SDL_GetModState( ), SDL_KMOD_NUM );
@@ -298,6 +299,15 @@ static void SDLash_EventHandler( const SDL_Event *ev )
 	case SDL_EVENT_WINDOW_RESIZED:
 		VID_SaveWindowSize( ev->window.data1, ev->window.data2 );
 		break;
+	case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+	{
+		// also when only the scale changes, for example on another display
+		int width, height;
+
+		if( SDL_GetWindowSize( host.hWnd, &width, &height ))
+			VID_SaveWindowSize( width, height );
+		break;
+	}
 	case SDL_EVENT_WINDOW_MAXIMIZED:
 		Cvar_DirectSet( &vid_maximized, "1" );
 		break;
