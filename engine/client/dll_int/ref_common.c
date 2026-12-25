@@ -71,7 +71,7 @@ REF_HOST_CHECK( features );
 
 static qboolean CheckSkybox( const char *name, char out[SKYBOX_MAX_SIDES][MAX_STRING] )
 {
-	static const char *skybox_ext[3] = { "dds", "tga", "bmp" };
+	static const char *skybox_ext[] = { "dds", "ktx2", "tga", "png", "bmp" };
 	static const char *skybox_delim[2] = { "", "_" }; // no space for HL style, underscore for Q1 style
 
 	// search for skybox images
