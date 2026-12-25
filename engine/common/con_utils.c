@@ -332,7 +332,7 @@ static qboolean Cmd_GetMusicList( const char *s, char *completedname, int length
 	{
 		const char *ext = COM_FileExtension( t->filenames[i] );
 
-		if( Q_stricmp( ext, "wav" ) && Q_stricmp( ext, "mp3" ))
+		if( Q_stricmp( ext, "wav" ) && Q_stricmp( ext, "mp3" ) && Q_stricmp( ext, "ogg" ) && Q_stricmp( ext, "opus" ) && Q_stricmp( ext, "flac" ))
 			continue;
 
 		COM_FileBase( t->filenames[i], matchbuf, sizeof( matchbuf ));
@@ -480,7 +480,7 @@ static qboolean Cmd_GetSoundList( const char *s, char *completedname, int length
 	{
 		const char *ext = COM_FileExtension( t->filenames[i] );
 
-		if( Q_stricmp( ext, "wav" ) && Q_stricmp( ext, "mp3" ))
+		if( Q_stricmp( ext, "wav" ) && Q_stricmp( ext, "mp3" ) && Q_stricmp( ext, "ogg" ) && Q_stricmp( ext, "opus" ) && Q_stricmp( ext, "flac" ))
 			continue;
 
 		Q_strncpy( matchbuf, t->filenames[i] + sizeof( DEFAULT_SOUNDPATH ) - 1, sizeof( matchbuf ));

@@ -32,11 +32,13 @@ static const loadwavfmt_t load_game[] =
 { "mp3", Sound_LoadMPG },
 { "ogg", Sound_LoadOggVorbis },
 { "opus", Sound_LoadOggOpus },
+{ "flac", Sound_LoadFLAC },
 #else // we only need extensions
 { "wav" },
 { "mp3" },
 { "ogg" },
 { "opus" },
+{ "flac" },
 #endif
 { NULL },
 };
@@ -55,11 +57,13 @@ static const streamfmt_t stream_game[] =
 { "wav", Stream_OpenWAV, Stream_ReadWAV, Stream_SetPosWAV, Stream_GetPosWAV, Stream_FreeWAV },
 { "ogg", Stream_OpenOggVorbis, Stream_ReadOggVorbis, Stream_SetPosOggVorbis, Stream_GetPosOggVorbis, Stream_FreeOggVorbis },
 { "opus", Stream_OpenOggOpus, Stream_ReadOggOpus, Stream_SetPosOggOpus, Stream_GetPosOggOpus, Stream_FreeOggOpus },
+{ "flac", Stream_OpenFLAC, Stream_ReadFLAC, Stream_SetPosFLAC, Stream_GetPosFLAC, Stream_FreeFLAC },
 #else // we only need extensions
 { "mp3" },
 { "wav" },
 { "ogg" },
 { "opus" },
+{ "flac" },
 #endif
 { NULL },
 };
@@ -82,6 +86,21 @@ void Sound_Shutdown( void )
 	Mem_FreePool( &host.soundpool );
 }
 
+// all other formats have to be decoded, the dedicated server cannot do that
+static uint Sound_GetDecodedPlayLen( const char *name )
+{
+#ifndef XASH_DEDICATED
+	wavdata_t *sc = FS_LoadSound( name, NULL, 0 );
+	if( sc )
+	{
+		uint msecs = sc->rate > 0 ? (uint)( sc->samples * 1000.0 / sc->rate ) : 0;
+		FS_FreeSound( sc );
+		return msecs;
+	}
+#endif
+	return 0;
+}
+
 uint GAME_EXPORT Sound_GetApproxWavePlayLen( const char *filepath )
 {
 	string name;
@@ -90,7 +109,7 @@ uint GAME_EXPORT Sound_GetApproxWavePlayLen( const char *filepath )
 
 	file_t *f = FS_Open( name, "rb", false );
 	if( !f )
-		return 0;
+		return Sound_GetDecodedPlayLen( name );
 
 	wavehdr_t wav;
 	if( FS_Read( f, &wav, sizeof( wav )) != sizeof( wav ))
@@ -106,7 +125,7 @@ uint GAME_EXPORT Sound_GetApproxWavePlayLen( const char *filepath )
 
 	// is real wav file ?
 	if( wav.riff_id != LittleLong( RIFFHEADER ) || wav.wave_id != LittleLong( WAVEHEADER ) || wav.fmt_id != LittleLong( FORMHEADER ))
-		return 0;
+		return Sound_GetDecodedPlayLen( name );
 
 	int avgBytes = LittleLong( wav.nAvgBytesPerSec );
 	uint msecs;
@@ -193,55 +212,6 @@ uint GAME_EXPORT Sound_GetApproxWavePlayLen( const char *filepath )
 	else \
 		return false; \
 
-#define SOUND_CONVERTDOWNSAMPLE_BOILERPLATE( multiplier ) \
-	if( inchannels == 1 ) \
-	{ \
-		if( outchannels == 1 ) \
-		{ \
-			for( i = 0; i < outcount; i++ ) \
-			{ \
-				double j = stepscale * i; \
-				outdata[i] = data[(int)j] * ( multiplier ); \
-			} \
-		} \
-		else if( outchannels == 2 ) \
-		{ \
-			for( i = 0; i < outcount; i++ ) \
-			{ \
-				double j = stepscale * i;\
-				outdata[i * 2 + 0] = data[(int)j] * ( multiplier ); \
-				outdata[i * 2 + 1] = data[(int)j] * ( multiplier ); \
-			} \
-		} \
-		else \
-			return false; \
-	} \
-	else if( inchannels == 2 ) \
-	{ \
-		if( outchannels == 1 ) \
-		{ \
-			for( i = 0; i < outcount; i++ ) \
-			{ \
-				double j = stepscale * i; \
-				outdata[i] = ( data[((int)j) * 2 + 0] + data[((int)j) * 2 + 1] ) * ( multiplier ) / 2; \
-			} \
-		} \
-		else if( outchannels == 2 ) \
-		{ \
-			for( i = 0; i < outcount; i++ ) \
-			{ \
-				double j = stepscale * i; \
-				outdata[i * 2 + 0] = data[((int)j) * 2 + 0] * ( multiplier ); \
-				outdata[i * 2 + 1] = data[((int)j) * 2 + 1] * ( multiplier ); \
-			} \
-		} \
-		else \
-			return false; \
-	} \
-	else \
-		return false; \
-
-
 #define SOUND_CONVERTUPSAMPLE_BOILERPLATE( multiplier ) \
 	if( inchannels == 1 ) \
 	{ \
@@ -324,11 +294,49 @@ static qboolean Sound_ConvertNoResample( wavdata_t *sc, int inwidth, int inchann
 	return true;
 }
 
-static qboolean Sound_ConvertDownsample( wavdata_t *sc, int inwidth, int inchannels, int outwidth, int outchannels, int outcount, double stepscale )
+static inline double Sound_ReadSample( const wavdata_t *sc, int width, int index )
 {
-	size_t i;
+	return width == 1 ? ((const int8_t *)sc->buffer)[index] / 128.0 : ((const int16_t *)sc->buffer)[index] / 32768.0;
+}
 
-	SOUND_FORMATCONVERT_BOILERPLATE( SOUND_CONVERTDOWNSAMPLE_BOILERPLATE )
+// Each new sample is the average of the old ones it replaces. Leaving samples out would
+// turn high tones into audible noise.
+static qboolean Sound_ConvertDownsample( wavdata_t *sc, int inwidth, int inchannels, int incount, int outwidth, int outchannels, int outcount, double stepscale )
+{
+	if( inwidth < 1 || inwidth > 2 || outwidth < 1 || outwidth > 2 || inchannels < 1 || inchannels > 2 || outchannels < 1 || outchannels > 2 )
+		return false;
+
+	for( int i = 0; i < outcount; i++ )
+	{
+		const double start = i * stepscale, end = Q_min( start + stepscale, incount );
+		double out[2] = { 0.0, 0.0 };
+		double total = 0.0;
+
+		for( int j = (int)start; j < end; j++ )
+		{
+			// the first and the last one can belong to two new samples
+			const double weight = Q_min( j + 1, end ) - Q_max( j, start );
+
+			for( int c = 0; c < inchannels; c++ )
+				out[c] += Sound_ReadSample( sc, inwidth, j * inchannels + c ) * weight;
+			total += weight;
+		}
+
+		if( inchannels == 1 )
+			out[1] = out[0];
+		else if( outchannels == 1 )
+			out[0] = ( out[0] + out[1] ) * 0.5;
+
+		for( int c = 0; c < outchannels; c++ )
+		{
+			const double value = total > 0.0 ? out[c] / total : 0.0;
+
+			if( outwidth == 1 )
+				((int8_t *)sound.tempbuffer)[i * outchannels + c] = bound( -128, (int)floor( value * 128.0 + 0.5 ), 127 );
+			else
+				((int16_t *)sound.tempbuffer)[i * outchannels + c] = bound( -32768, (int)floor( value * 32768.0 + 0.5 ), 32767 );
+		}
+	}
 
 	return true;
 }
@@ -346,7 +354,6 @@ static qboolean Sound_ConvertUpsample( wavdata_t *sc, int inwidth, int inchannel
 
 #undef SOUND_FORMATCONVERT_BOILERPLATE
 #undef SOUND_CONVERTNORESAMPLE_BOILERPLATE
-#undef SOUND_CONVERTDOWNSAMPLE_BOILERPLATE
 #undef SOUND_CONVERTUPSAMPLE_BOILERPLATE
 
 /*
@@ -382,8 +389,8 @@ static qboolean Sound_ResampleInternal( wavdata_t *sc, int outrate, int outwidth
 
 	if( inrate == outrate ) // no resampling, just copy data
 		handled = Sound_ConvertNoResample( sc, inwidth, inchannels, outwidth, outchannels, outcount );
-	else if( inrate > outrate ) // fast case, usually downsample but is also ok for upsampling
-		handled = Sound_ConvertDownsample( sc, inwidth, inchannels, outwidth, outchannels, outcount, stepscale );
+	else if( inrate > outrate )
+		handled = Sound_ConvertDownsample( sc, inwidth, inchannels, incount, outwidth, outchannels, outcount, stepscale );
 	else // upsample case, w/ interpolation
 		handled = Sound_ConvertUpsample( sc, inwidth, inchannels, incount, outwidth, outchannels, outcount, stepscale );
 
@@ -452,4 +459,37 @@ qboolean Sound_SupportedFileFormat( const char *fileext )
 		}
 	}
 	return false;
+}
+
+/*
+=================
+Sound_FindFile
+
+The name of the file that is used for a sound: "x.ogg" for "x.wav",
+if there is no "x.wav". Returns the size of the file or -1 if there is none.
+=================
+*/
+fs_offset_t Sound_FindFile( const char *name, char *found, size_t size )
+{
+	string base;
+	fs_offset_t length = FS_FileSize( va( DEFAULT_SOUNDPATH "%s", name ), false );
+
+	Q_strncpy( found, name, size );
+	if( length >= 0 || !Sound_SupportedFileFormat( COM_FileExtension( name )))
+		return length;
+
+	Q_strncpy( base, name, sizeof( base ));
+	COM_StripExtension( base );
+
+	for( const loadwavfmt_t *format = sound.loadformats; format && format->ext; format++ )
+	{
+		length = FS_FileSize( va( DEFAULT_SOUNDPATH "%s.%s", base, format->ext ), false );
+		if( length >= 0 )
+		{
+			Q_snprintf( found, size, "%s.%s", base, format->ext );
+			return length;
+		}
+	}
+
+	return -1;
 }

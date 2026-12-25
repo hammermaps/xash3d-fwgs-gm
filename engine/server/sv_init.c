@@ -71,6 +71,7 @@ static void SV_SendSingleResource( const char *name, resourcetype_t type, int in
 {
 	resource_t	*pResource = &sv.resources[sv.num_resources];
 	int		nSize = 0;
+	char		sound_file[MAX_QPATH];
 
 	if( COM_StringEmptyOrNULL( name ))
 		return;
@@ -81,7 +82,8 @@ static void SV_SendSingleResource( const char *name, resourcetype_t type, int in
 		nSize = ( name[0] != '*' ) ? FS_FileSize( name, false ) : 0;
 		break;
 	case t_sound:
-		nSize = FS_FileSize( va( DEFAULT_SOUNDPATH "%s", name ), false );
+		nSize = Sound_FindFile( name, sound_file, sizeof( sound_file ));
+		name = sound_file;
 		break;
 	default:
 		nSize = FS_FileSize( name, false );
@@ -405,8 +407,10 @@ static void SV_CreateResourceList( void )
 		}
 		else
 		{
-			nSize = FS_FileSize( va( DEFAULT_SOUNDPATH "%s", s ), false );
-			SV_AddResource( t_sound, s, nSize, 0, i );
+			char sound_file[MAX_QPATH];
+
+			nSize = Sound_FindFile( s, sound_file, sizeof( sound_file ));
+			SV_AddResource( t_sound, sound_file, nSize, 0, i );
 		}
 	}
 

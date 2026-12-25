@@ -28,6 +28,34 @@ static int IsFourCC( const void *ptr, const void *fourcc )
 	return 0 == memcmp( ptr, fourcc, 4 );
 }
 
+#define WAVE_FORMAT_PCM		1
+#define WAVE_FORMAT_FLOAT		3
+#define WAVE_FORMAT_MPEG		85
+#define WAVE_FORMAT_EXTENSIBLE	0xFFFE	// the real format is in the longer header
+
+// the engine mixes 8 and 16 bit samples only
+static qboolean WAV_IsSupported( int fmt, int width )
+{
+	if( fmt == WAVE_FORMAT_FLOAT )
+		return width == 4;
+	return fmt == WAVE_FORMAT_PCM && width >= 1 && width <= 4;
+}
+
+static void WAV_ConvertTo16Bit( short *out, const byte *in, size_t count, int width, qboolean isfloat )
+{
+	for( size_t i = 0; i < count; i++, in += width )
+	{
+		if( isfloat )
+		{
+			union { uint32_t i; float f; } sample;
+			sample.i = in[0] | ( in[1] << 8 ) | ( in[2] << 16 ) | ( (uint32_t)in[3] << 24 );
+			// written this way, NaN becomes silence
+			out[i] = sample.f >= 1.0f ? 32767 : sample.f <= -1.0f ? -32768 : sample.f == sample.f ? (short)( sample.f * 32767.0f ) : 0;
+		}
+		else out[i] = (short)( in[width - 2] | ( in[width - 1] << 8 )); // the upper 16 bits
+	}
+}
+
 /*
 =================
 GetLittleShort
@@ -204,21 +232,13 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 	}
 
 	iff_dataPtr += 8;
-	int fmt = GetLittleShort();
+	const byte *header = iff_dataPtr;
+	int fmt = (unsigned short)GetLittleShort();
 
-	if( fmt != 1 )
-	{
-		if( fmt != 85 )
-		{
-			Con_DPrintf( S_ERROR "%s: %s not a microsoft PCM format\n", __func__, name );
-			return false;
-		}
-		else
-		{
-			// mpeg stream in wav container
-			mpeg_stream = true;
-		}
-	}
+	if( fmt == WAVE_FORMAT_EXTENSIBLE && iff_chunkLen >= 26 )
+		fmt = header[24] | ( header[25] << 8 );
+
+	mpeg_stream = fmt == WAVE_FORMAT_MPEG; // mpeg stream in wav container
 
 	sound.channels = GetLittleShort();
 	if( sound.channels != 1 && sound.channels != 2 )
@@ -230,14 +250,15 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 	sound.rate = GetLittleLong();
 	iff_dataPtr += 6;
 
-	sound.width = GetLittleShort() / 8;
-	if( mpeg_stream ) sound.width = 2; // mp3 always 16bit
+	int srcwidth = GetLittleShort() / 8;
+	if( mpeg_stream ) srcwidth = 2; // mp3 always 16bit
 
-	if( sound.width != 1 && sound.width != 2 )
+	if( !mpeg_stream && !WAV_IsSupported( fmt, srcwidth ))
 	{
-		Con_DPrintf( S_ERROR "%s: only 8 and 16 bit WAV files supported (%s)\n", __func__, name );
+		Con_DPrintf( S_ERROR "%s: %s has an unsupported format, only PCM with 8 to 32 bit and 32 bit float are supported\n", __func__, name );
 		return false;
 	}
+	sound.width = Q_min( srcwidth, 2 );
 
 	// get cue chunk
 	FindChunk( name, "cue " );
@@ -275,7 +296,7 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 	}
 
 	iff_dataPtr += 8;
-	int samples = iff_chunkLen / sound.width;
+	int samples = iff_chunkLen / srcwidth;
 
 	if( sound.samples )
 	{
@@ -323,7 +344,13 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 	sound.size = sound.samples * sound.width * sound.channels;
 	sound.wav = Mem_Malloc( host.soundpool, sound.size );
 
-	memcpy( sound.wav, buffer + (iff_dataPtr - buffer), sound.size );
+	if( srcwidth > 2 )
+	{
+		WAV_ConvertTo16Bit( (short *)sound.wav, iff_dataPtr, (size_t)sound.samples * sound.channels, srcwidth, fmt == WAVE_FORMAT_FLOAT );
+		return true;
+	}
+
+	memcpy( sound.wav, iff_dataPtr, sound.size );
 
 	// swap 16-bit samples from little endian to native
 	if( sound.width == 2 )
@@ -434,13 +461,7 @@ stream_t *Stream_OpenWAV( const char *filename )
 	FS_Read( file, chunkName, 4 );
 
 	FS_Read( file, &t, sizeof( t ));
-	t = LittleShort( t );
-	if( t != 1 )
-	{
-		Con_DPrintf( S_ERROR "%s: %s not a microsoft PCM format\n", __func__, filename );
-		FS_Close( file );
-		return NULL;
-	}
+	int fmt = (unsigned short)LittleShort( t );
 
 	FS_Read( file, &t, sizeof( t ));
 	sound.channels = LittleShort( t );
@@ -451,11 +472,19 @@ stream_t *Stream_OpenWAV( const char *filename )
 	FS_Seek( file, 6, SEEK_CUR );
 
 	FS_Read( file, &t, sizeof( t ));
-	sound.width = LittleShort( t ) / 8;
+	int srcwidth = LittleShort( t ) / 8;
+	sound.width = Q_min( srcwidth, 2 );
 
-	if(( sound.channels != 1 && sound.channels != 2 ) || ( sound.width != 1 && sound.width != 2 ))
+	if( fmt == WAVE_FORMAT_EXTENSIBLE )
 	{
-		Con_DPrintf( S_ERROR "%s: %s has unsupported channels count or sample width\n", __func__, filename );
+		FS_Seek( file, 8, SEEK_CUR );
+		FS_Read( file, &t, sizeof( t ));
+		fmt = (unsigned short)LittleShort( t );
+	}
+
+	if(( sound.channels != 1 && sound.channels != 2 ) || !WAV_IsSupported( fmt, srcwidth ))
+	{
+		Con_DPrintf( S_ERROR "%s: %s has an unsupported format or channels count\n", __func__, filename );
 		FS_Close( file );
 		return NULL;
 	}
@@ -472,12 +501,14 @@ stream_t *Stream_OpenWAV( const char *filename )
 	}
 
 	FS_Read( file, &sound.samples, sizeof( int ));
-	sound.samples = ( LittleLong( sound.samples ) / sound.width ) / sound.channels;
+	sound.samples = ( LittleLong( sound.samples ) / srcwidth ) / sound.channels;
 
 	// at this point we have valid stream
 	stream = Mem_Calloc( host.soundpool, sizeof( stream_t ));
 	stream->file = file;
-	stream->size = sound.samples * sound.width * sound.channels;
+	stream->size = sound.samples * srcwidth * sound.channels;
+	stream->srcwidth = srcwidth;
+	stream->srcfloat = fmt == WAVE_FORMAT_FLOAT;
 	stream->buffsize = FS_Tell( file ); // header length
 	stream->channels = sound.channels;
 	stream->width = sound.width;
@@ -500,6 +531,30 @@ int Stream_ReadWAV( stream_t *stream, int bytes, void *buffer )
 
 	int remaining = stream->size - stream->pos;
 	if( remaining <= 0 ) return 0;
+
+	if( stream->srcwidth > 2 )
+	{
+		// positions are bytes in the file, the caller gets 16 bit samples
+		int written = 0;
+
+		while( remaining > 0 && bytes - written >= 2 )
+		{
+			int samples = Q_min(( bytes - written ) / 2, Q_min( remaining, OUTBUF_SIZE ) / stream->srcwidth );
+			fs_offset_t length = FS_Read( stream->file, stream->temp, samples * stream->srcwidth );
+
+			samples = length / stream->srcwidth;
+			if( length <= 0 || !samples )
+				break;
+
+			WAV_ConvertTo16Bit( (short *)((byte *)buffer + written ), (const byte *)stream->temp, samples, stream->srcwidth, stream->srcfloat );
+			written += samples * 2;
+			stream->pos += samples * stream->srcwidth;
+			remaining -= samples * stream->srcwidth;
+		}
+
+		return written;
+	}
+
 	if( bytes > remaining ) bytes = remaining;
 
 	stream->pos += bytes;

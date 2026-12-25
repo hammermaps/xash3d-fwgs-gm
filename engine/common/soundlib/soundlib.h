@@ -75,6 +75,8 @@ struct stream_s
 	char		temp[OUTBUF_SIZE]; // mpeg decoder stuff
 	size_t		pos;	// actual track position (or actual buffer remains)
 	int		buffsize;	// cached buffer size
+	int		srcwidth;	// WAV: bytes per sample in the file, may differ from width
+	qboolean	srcfloat;	// WAV: samples in the file are floats
 };
 
 /*
@@ -119,10 +121,16 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 qboolean Sound_LoadMPG( const char *name, const byte *buffer, fs_offset_t filesize );
 qboolean Sound_LoadOggVorbis( const char *name, const byte *buffer, fs_offset_t filesize );
 qboolean Sound_LoadOggOpus( const char *name, const byte *buffer, fs_offset_t filesize );
+qboolean Sound_LoadFLAC( const char *name, const byte *buffer, fs_offset_t filesize );
 
 //
 // stream operate
 //
+stream_t *Stream_OpenFLAC( const char *filename );
+int Stream_ReadFLAC( stream_t *stream, int bytes, void *buffer );
+int Stream_SetPosFLAC( stream_t *stream, int newpos );
+int Stream_GetPosFLAC( stream_t *stream );
+void Stream_FreeFLAC( stream_t *stream );
 stream_t *Stream_OpenWAV( const char *filename );
 int Stream_ReadWAV( stream_t *stream, int bytes, void *buffer );
 int Stream_SetPosWAV( stream_t *stream, int newpos );

@@ -83,36 +83,34 @@ wavdata_t *FS_LoadSound( const char *filename, const byte *buffer, size_t size )
 		goto load_internal;
 
 	// now try all the formats in the selected list
-	for( const loadwavfmt_t *format = sound.loadformats; format && format->ext; format++)
+	// a sound can be replaced with a file of another format: "x.wav" finds "x.ogg", if there is no "x.wav"
+	for( int pass = 0; pass < ( anyformat ? 1 : 2 ); pass++ )
 	{
-		if( anyformat || !Q_stricmp( ext, format->ext ))
+		for( const loadwavfmt_t *format = sound.loadformats; format && format->ext; format++ )
 		{
-			qboolean success = false;
-			fs_offset_t filesize = 0;
-			string path;
+			if( !anyformat && !Q_stricmp( ext, format->ext ) != ( pass == 0 ))
+				continue;
 
-			Q_snprintf( path, sizeof( path ), DEFAULT_SOUNDPATH "%s.%s", loadname, format->ext );
-
-			byte *f = FS_LoadFile( path, &filesize, false );
-			if( f && filesize > 0 )
+			for( int folder = 0; folder < 2; folder++ )
 			{
-				success = format->loadfunc( path, f, filesize );
+				qboolean success = false;
+				fs_offset_t filesize = 0;
+				string path;
+
+				Q_snprintf( path, sizeof( path ), "%s%s.%s", folder == 0 ? DEFAULT_SOUNDPATH : "", loadname, format->ext );
+
+				byte *f = FS_LoadFile( path, &filesize, false );
+				if( !f )
+					continue;
+
+				if( filesize > 0 )
+					success = format->loadfunc( path, f, filesize );
 				Mem_Free( f ); // release buffer
+
+				if( success )
+					return SoundPack(); // loaded
+				Sound_Reset(); // the loader could have set some values
 			}
-
-			if( success )
-				return SoundPack(); // loaded
-
-			Q_snprintf( path, sizeof( path ), "%s.%s", loadname, format->ext );
-			f = FS_LoadFile( path, &filesize, false );
-			if( f && filesize > 0 )
-			{
-				success = format->loadfunc( path, f, filesize );
-				Mem_Free( f ); // release buffer
-			}
-
-			if( success )
-				return SoundPack();
 		}
 	}
 
@@ -180,12 +178,15 @@ stream_t *FS_OpenStream( const char *filename )
 		}
 	}
 
-	// now try all the formats in the selected list
-	for( const streamfmt_t *format = sound.streamformat; format && format->ext; format++)
+	// now try all the formats in the selected list, at first the one with this extension
+	for( int pass = 0; pass < ( anyformat ? 1 : 2 ); pass++ )
 	{
-		if( anyformat || !Q_stricmp( ext, format->ext ))
+		for( const streamfmt_t *format = sound.streamformat; format && format->ext; format++ )
 		{
 			string path;
+
+			if( !anyformat && !Q_stricmp( ext, format->ext ) != ( pass == 0 ))
+				continue;
 
 			Q_snprintf( path, sizeof( path ), "%s.%s", loadname, format->ext );
 
