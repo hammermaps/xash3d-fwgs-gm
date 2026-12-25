@@ -20,6 +20,13 @@ GNU General Public License for more details.
 
 #define CAVGSAMPLES		10
 
+// The mouth follows the loudness of about 1000 samples at 11 kHz, which are ten probes.
+// The distance between the probes is a time, so sounds with a higher rate move the mouth the same way.
+static int SND_MouthStep( int data, int rate )
+{
+	return ( 80 + ((byte)data & 0x1F )) * Q_max( rate, SOUND_11k ) / SOUND_11k;
+}
+
 static void SND_CommitMouthValue( mouth_t *mouth, int savg, int scount )
 {
 	mouth->sndavg += savg;
@@ -46,10 +53,10 @@ void SND_MoveMouth8( mouth_t *mouth, int pos, const wavdata_t *sc, int count, qb
 
 	while( i < count && scount < CAVGSAMPLES )
 	{
-		int data = pdata[i];
+		int data = pdata[i * sc->channels];
 		savg += abs( data );
 
-		i += 80 + ((byte)data & 0x1F);
+		i += SND_MouthStep( data, sc->rate );
 		scount++;
 	}
 
@@ -69,11 +76,11 @@ void SND_MoveMouth16( mouth_t *mouth, int pos, const wavdata_t *sc, int count, q
 
 	while( i < count && scount < CAVGSAMPLES )
 	{
-		int data = pdata[i];
+		int data = pdata[i * sc->channels];
 		data = (bound( -32767, data, 0x7ffe ) >> 8);
 		savg += abs( data );
 
-		i += 80 + ((byte)data & 0x1F);
+		i += SND_MouthStep( data, sc->rate );
 		scount++;
 	}
 
@@ -112,7 +119,7 @@ void SND_MoveMouthRaw( mouth_t *mouth, const portable_samplepair_t *buf, int cou
 		data = ( bound( -32767, data, 0x7ffe ) >> 8 );
 		savg += abs( data );
 
-		i += 80 + ( (byte)data & 0x1F );
+		i += SND_MouthStep( data, SOUND_DMA_SPEED );
 		scount++;
 	}
 
