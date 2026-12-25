@@ -23,6 +23,10 @@ Global variables. Must be visible to window-procedure function
 so it can unlock and free the data block after it has been played.
 =======================================================================
 */
+#if XASH_POSIX
+	#include <dlfcn.h>
+#endif
+
 static SDL_AudioStream *out_stream;
 static SDL_AudioStream *in_stream;
 static char sdl_backend_name[32];
@@ -194,6 +198,13 @@ void SNDDMA_Shutdown( void )
 			// SDL3/PulseAudio can deadlock while destroying the audio stream
 			// and joining the audio thread on process exit. Leave the paused
 			// stream to OS teardown instead.
+			// Its thread continues, so it must not find the engine or SDL unloaded.
+			SDL_SetAudioStreamGetCallback( out_stream, NULL, NULL );
+#if XASH_POSIX
+			Dl_info info;
+			if( dladdr( (void *)SDL_PauseAudioStreamDevice, &info ) && info.dli_fname )
+				dlopen( info.dli_fname, RTLD_NOW | RTLD_NODELETE );
+#endif
 			sdl_audio_abandoned = true;
 			out_stream = NULL;
 			snd.initialized = false;
