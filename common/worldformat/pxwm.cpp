@@ -728,6 +728,28 @@ namespace pxwm
 			return true;
 		}
 
+		bool ParseModelLightChunk(const std::vector<uint8_t> &payload, std::vector<ModelLight> &blocks, std::string &error)
+		{
+			ByteReader r(payload.data(), payload.size());
+			uint32_t count = 0;
+			if (!r.U32(count) || count > 16)
+				return SetError(error, "invalid/truncated MLIT chunk count");
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				ModelLight block;
+				uint32_t size = 0;
+				if (!r.U32(block.format) || !r.U32(size) || size > r.Remaining())
+					return SetError(error, "truncated MLIT block");
+				block.data.resize(size);
+				if (size && !r.Bytes(block.data.data(), size))
+					return SetError(error, "truncated MLIT data");
+				blocks.push_back(std::move(block));
+			}
+			if (!r.AtEnd())
+				return SetError(error, "trailing bytes in MLIT chunk");
+			return true;
+		}
+
 		bool ParseLightProbesChunk(const std::vector<uint8_t> &payload, uint64_t cell_id,
 			std::vector<LightProbe> &probes, std::string &error)
 		{
@@ -1209,6 +1231,7 @@ namespace pxwm
 		case kChunkTextures:
 		case kChunkLightSources:
 		case kChunkSurfaceFaces:
+		case kChunkModelLight:
 			return true;
 		default:
 			return false;
@@ -1856,6 +1879,10 @@ namespace pxwm
 				if (!ParseTexturesChunk(c.payload, parsed.textures, parsed.strings, error))
 					return false;
 				break;
+			case kChunkModelLight:
+				if (!ParseModelLightChunk(c.payload, parsed.model_light, error))
+					return false;
+				break;
 			default:
 				break;
 			}
@@ -2280,6 +2307,18 @@ namespace pxwm
 			}
 			for (float v : s.vertices) w.F32(v);
 			addChunk(kChunkSurfaceFaces, 0, 1, 0, kGlobalCellId, std::move(w.data));
+		}
+		if (!world.model_light.empty())
+		{
+			ByteWriter w;
+			w.U32(uint32_t(world.model_light.size()));
+			for (const ModelLight &block : world.model_light)
+			{
+				w.U32(block.format);
+				w.U32(uint32_t(block.data.size()));
+				w.Bytes(block.data.data(), block.data.size());
+			}
+			addChunk(kChunkModelLight, 0, 1, 0, kGlobalCellId, std::move(w.data));
 		}
 		for (const EmbeddedTexture &t : world.textures)
 		{

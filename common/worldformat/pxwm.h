@@ -71,6 +71,7 @@ namespace pxwm
 		kChunkTextures = FourCC('M', 'T', 'E', 'X'),
 		kChunkSurfaceFaces = FourCC('F', 'A', 'C', 'E'),
 		kChunkLightSources = FourCC('L', 'S', 'R', 'C'),
+		kChunkModelLight = FourCC('M', 'L', 'I', 'T'),
 	};
 
 	enum ChunkFlags : uint16_t
@@ -487,6 +488,17 @@ namespace pxwm
 		std::vector<float> vertices; // xyz in world space
 	};
 
+	// Baked light at the vertices of static models, one block for all entities.
+	// The formats are those of BSP30, both little-endian on disk.
+	constexpr uint32_t kModelLightVlit = 1; // dvlightlump_t with 8 bits per channel
+	constexpr uint32_t kModelLightHvlt = 2; // payload of the HVLT chunk (hdr_vertexlight.h)
+
+	struct ModelLight
+	{
+		uint32_t format = 0;
+		std::vector<uint8_t> data;
+	};
+
 	struct ChunkRecord
 	{
 		ChunkInfo info;
@@ -522,6 +534,7 @@ namespace pxwm
 		std::vector<AmbientProbe> ambient_probes; // optional AMBP model lighting
 		std::vector<AmbientGroup> ambient_groups;
 		std::vector<LightSource> light_sources; // optional LSRC direct lights
+		std::vector<ModelLight> model_light; // optional MLIT vertex light of static models
 		std::vector<EmbeddedTexture> textures; // optional MTEX embedded textures
 		std::vector<RawChunk> unknown_chunks; // unknown optional chunks preserved by tools
 		std::vector<ChunkRecord> source_chunks; // metadata of parsed file, not serialized directly
