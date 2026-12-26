@@ -89,7 +89,8 @@ jobs:
           #   targetos: apple
           #   targetarch: amd64
     env:
-      SDL_VERSION: 2.32.10
+      SDL_VERSION: 2.32.10 # platforms still built with SDL2
+      SDL3_VERSION: 3.4.22 # linux and win32
       FFMPEG_VERSION: '9.0'
       VULKAN_SDK_VERSION: 1.4.321.1
       YY_THUNKS_VERSION: v1.2.1

@@ -21,16 +21,16 @@ fi
 # NOTE: sometimes you may need to add WinSDK to %PATH%
 # NOTE: --enable-msvcdeps only used for CI builds, enabling it non-English versions of MSVC causes useless console spam
 # shellcheck disable=SC2086
-./waf.bat configure -s "SDL2_VC" -T release --enable-utils --enable-tests --enable-lto --enable-msvcdeps --enable-tui $WAF_EXTRA_ARGS || die_configure
+./waf.bat configure --use-sdl3 -s "SDL3_VC" -T release --enable-utils --enable-tests --enable-lto --enable-msvcdeps --enable-tui $WAF_EXTRA_ARGS || die_configure
 ./waf.bat build || die
 ./waf.bat install --destdir=. || die
 
 if [ "$ARCH" = "i386" ]; then
-	cp -v SDL2_VC/lib/x86/SDL2.dll . # Install SDL2
-	cp -v SDL2_VC/lib/x86/SDL2.pdb .
+	cp -v SDL3_VC/lib/x86/SDL3.dll . # Install SDL3
+	cp -v SDL3_VC/lib/x86/SDL3.pdb .
 elif [ "$ARCH" = "amd64" ]; then
-	cp -v SDL2_VC/lib/x64/SDL2.dll .
-	cp -v SDL2_VC/lib/x64/SDL2.pdb .
+	cp -v SDL3_VC/lib/x64/SDL3.dll .
+	cp -v SDL3_VC/lib/x64/SDL3.pdb .
 else
 	die
 fi

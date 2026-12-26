@@ -31,7 +31,7 @@ SDL_BUILD_PACKAGES[common]="cmake ninja-build"
 # and prevents us from installing crosscompiling packages
 SDL_BUILD_PACKAGES[amd64]="libasound2-dev libpulse-dev \
 	libaudio-dev libjack-dev libsndio-dev libsamplerate0-dev libx11-dev libxext-dev \
-	libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libwayland-dev \
+	libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libwayland-dev \
 	libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev \
 	libegl1-mesa-dev libdbus-1-dev libudev-dev libpipewire-0.3-dev libdecor-0-dev"
 SDL_BUILD_PACKAGES[i386]="${SDL_BUILD_PACKAGES[amd64]//-dev/-dev:i386} libjack0:i386" # test
@@ -88,7 +88,7 @@ FFMPEG_ARCHIVE=$(get_ffmpeg_archive)
 wget "https://github.com/FWGS/FFmpeg-Builds/releases/download/latest/$FFMPEG_ARCHIVE.tar.xz" -qO- | tar -xJf -
 mv "$FFMPEG_ARCHIVE" ffmpeg
 
-wget "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz" -qO- | tar -xzf -
-mv "SDL2-$SDL_VERSION" SDL2_src
+wget "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz" -qO- | tar -xzf -
+mv "SDL3-$SDL3_VERSION" SDL3_src
 
 rustup target add "${RUST_TARGET[$GH_CPU_ARCH]}"

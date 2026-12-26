@@ -42,15 +42,15 @@ DSDIR=$DS-$ARCH
 DSTARGZ=$DS-$ARCH.tar.gz
 N=$(nproc)
 
-build_sdl2()
+build_sdl3()
 {
-	cd "$BUILDDIR"/SDL2_src || die
+	cd "$BUILDDIR"/SDL3_src || die
 
 	# a1ba: let's make something different. Rather than removing features
 	# let's enable everything we can
 	mkdir -p build || die
 	pushd build || die
-		cmake ../ -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$BUILDDIR"/SDL2_linux -DCMAKE_C_FLAGS=-O3 -DSDL_STATIC=OFF -DSDL_RENDER=OFF || die
+		cmake ../ -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$BUILDDIR"/SDL3_linux -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_C_FLAGS=-O3 -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_RENDER=OFF -DSDL_TESTS=OFF || die
 		ninja install -j$((N+1)) || die
 	popd || die
 }
@@ -73,7 +73,7 @@ build_engine()
 	fi
 
 	# shellcheck disable=SC2086
-	./waf configure $WAF_EXTRA_ARGS --enable-lto --enable-bundled-deps -s SDL2_linux --enable-stbtt --enable-utils --enable-tui --enable-dedicated --enable-all-renderers || die_configure
+	./waf configure $WAF_EXTRA_ARGS --enable-lto --enable-bundled-deps --use-sdl3 -s SDL3_linux --enable-stbtt --enable-utils --enable-tui --enable-dedicated --enable-all-renderers || die_configure
 
 	./waf build || die_configure
 }
@@ -83,7 +83,7 @@ deploy_engine()
 	cd "$BUILDDIR" || die
 	./waf install --destdir="$APPDIR" || die
 
-	cp -av SDL2_linux/lib/libSDL2.so SDL2_linux/lib/libSDL2-* "$APPDIR/"
+	cp -av SDL3_linux/lib/libSDL3.so* "$APPDIR/"
 
 	if [ "$GH_CPU_ARCH" = "i386" ]; then
 		cp -av 3rdparty/vgui_support/vgui-dev/lib/vgui.so "$APPDIR/"
@@ -128,7 +128,7 @@ build_dedicated_tarball()
 mkdir -p artifacts/
 
 rm -rf build # clean-up build directory
-build_sdl2
+build_sdl3
 build_engine
 deploy_engine
 build_dedicated_tarball

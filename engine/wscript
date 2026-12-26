@@ -379,7 +379,9 @@ def build(bld):
 			)
 			paths = [fs_tg.link_task.outputs[0].parent.abspath()]
 
-			if bld.env.LIBPATH_SDL2:
+			if bld.env.LIBPATH_SDL3:
+				paths += bld.env.LIBPATH_SDL3
+			elif bld.env.LIBPATH_SDL2:
 				paths += bld.env.LIBPATH_SDL2
 
 			tg.ut_paths = os.pathsep.join(paths) + os.pathsep
