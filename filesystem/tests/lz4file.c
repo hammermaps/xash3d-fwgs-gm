@@ -229,7 +229,7 @@ static qboolean TestDamage( size_t size )
 		data = g_fs.LoadFile( "damaged.bsp", &loaded, false );
 
 		// the first bytes decide if it's a container, the CRC of the data is not checked
-		if( data && ( pos >= 4 && pos < 24 || pos >= 28 && pos < table || ( length < size && length > 4 && pos >= 4 )))
+		if( data && (( pos >= 4 && pos < 24 ) || ( pos >= 28 && pos < table ) || ( length < size && length > 4 && pos >= 4 )))
 		{
 			printf( "damage at %d of %d bytes was not noticed\n", (int)pos, (int)length );
 			return false;
