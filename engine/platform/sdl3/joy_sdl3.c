@@ -62,6 +62,23 @@ static struct
 	qboolean continuous; // true after first successful calibration
 } gyrocal;
 
+// SDL3 names the face buttons by their place, SDL2 reported the letters printed on
+// them by default. Keep that: A is A also on pads of Nintendo, where it is on the right.
+static int SDLash_ButtonByLabel( SDL_Gamepad *gc, int button )
+{
+	if( !gc || SDL_GetGamepadButtonLabel( gc, SDL_GAMEPAD_BUTTON_SOUTH ) != SDL_GAMEPAD_BUTTON_LABEL_B )
+		return button;
+
+	switch( button )
+	{
+	case SDL_GAMEPAD_BUTTON_SOUTH: return SDL_GAMEPAD_BUTTON_EAST;
+	case SDL_GAMEPAD_BUTTON_EAST:  return SDL_GAMEPAD_BUTTON_SOUTH;
+	case SDL_GAMEPAD_BUTTON_WEST:  return SDL_GAMEPAD_BUTTON_NORTH;
+	case SDL_GAMEPAD_BUTTON_NORTH: return SDL_GAMEPAD_BUTTON_WEST;
+	default: return button;
+	}
+}
+
 static void SDLash_RestartCalibration( void )
 {
 	Joy_SetCalibrationState( JOY_NOT_CALIBRATED );
@@ -317,7 +334,7 @@ void SDLash_HandleGamepadEvent( const SDL_Event *ev )
 	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 	case SDL_EVENT_GAMEPAD_BUTTON_UP:
 		SDLash_SetActiveGamepad( ev->gbutton.which );
-		x = ev->gbutton.button;
+		x = SDLash_ButtonByLabel( SDL_GetGamepadFromID( ev->gbutton.which ), ev->gbutton.button );
 		if( x >= 0 && x < ARRAYSIZE( g_button_mapping ))
 			Key_Event( g_button_mapping[x], ev->gbutton.down );
 		break;

@@ -245,6 +245,7 @@ static void SDLash_TouchEvent( const SDL_TouchFingerEvent *touch )
 		type = event_down;
 		break;
 	case SDL_EVENT_FINGER_UP:
+	case SDL_EVENT_FINGER_CANCELED: // new in SDL3, no "up" follows it
 		type = event_up;
 		break;
 	case SDL_EVENT_FINGER_MOTION:
@@ -346,6 +347,7 @@ static void SDLash_EventHandler( const SDL_Event *ev )
 	case SDL_EVENT_FINGER_DOWN:
 	case SDL_EVENT_FINGER_UP:
 	case SDL_EVENT_FINGER_MOTION:
+	case SDL_EVENT_FINGER_CANCELED:
 		SDLash_TouchEvent( &ev->tfinger );
 		break;
 	}
